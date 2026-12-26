@@ -1695,7 +1695,7 @@ def _absorbed_panel(seed, units=7, periods=6, drop=0.2, binary=False, treated=No
     n = len(f)
     f["region"] = f["unit"] // 2
     f["third"] = rng.integers(0, 3, n)
-    f["crossing"] = np.arange(n) * 7 % 6
+    f["crossing"] = (f["unit"] + f["t"]) % 6
     f["tr"] = (f["unit"] < (units // 2 if treated is None else treated)).astype(int)
     f["post"] = (f["t"] >= periods // 2).astype(int)
     f["x"] = rng.normal(size=n) + 0.3 * f["t"]
@@ -1790,10 +1790,13 @@ class TestAbsorbedEffects:
     )
     def test_absorb_matches_fixed_effects(self, effects, cluster, drop, covariates):
         f = _absorbed_panel(3, units=10, drop=drop)
+        if cluster == "crossing":
+            assert all(f.groupby(e)[cluster].nunique().max() > 1 for e in effects)
         est = _wild(cluster=cluster, n_bootstrap=1024)
         a = _quiet_fit(est, f, absorb=effects, covariates=covariates)
         b = _quiet_fit(est, f, fixed_effects=effects, covariates=covariates)
         _assert_same_inference(a, b)
+        assert a.se == pytest.approx(b.se, rel=1e-9)
 
     @pytest.mark.parametrize("weights", ["rademacher", "webb", "mammen"])
     @pytest.mark.parametrize("p_val_type", ["two-tailed", "equal-tailed"])
