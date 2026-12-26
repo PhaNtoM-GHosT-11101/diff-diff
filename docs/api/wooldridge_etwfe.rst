@@ -195,7 +195,7 @@ Poisson QMLE for non-negative outcomes
 The Poisson fit raises ``ValueError`` when it does not converge. Groups of observations
 with only zero counts can leave some coefficients without a finite estimate. The fit
 raises when a cohort-time cell's counterfactual depends on those coefficients, for
-example when every never-treated unit has only zero counts. It gives a warning when the
+example when the never-treated units are the only comparison and have only zero counts. It gives a warning when the
 ATTs are identified all the same: a treated cell with no events, or comparison units
 with events before treatment and none after, whose counterfactual mean is zero. Close
 cases are decided in exact arithmetic, so a covariate value on the edge of the range that
@@ -218,8 +218,8 @@ Logit for binary outcomes
     print(r_logit.to_dataframe(level='group'))
 
 The logit fit makes the same check for groups whose outcomes are all 0 or all 1, and for
-groups that a covariate splits into zeros and ones without error. With no events among
-never-treated units, for example, it raises ``ValueError`` and names the cells whose
+groups that a covariate splits into zeros and ones without error. If never-treated units are the only
+comparison and have no events, for example, it raises ``ValueError`` and names the cells whose
 counterfactual is not identified. With two groups, two periods and no covariates, take comparison
 units that have both outcomes before treatment and no events after it. If the treated units have
 both outcomes before treatment too, the counterfactual probability is exactly zero, and the fit

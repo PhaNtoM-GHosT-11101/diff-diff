@@ -6283,13 +6283,14 @@ class TestLogitSeparatedOutcomes:
     ):
         # Never-treated units are seen in periods 2 and 3, the cohort in 1 and 3. Rank
         # reduction drops a cohort or period effect and keeps the cell: which one goes
-        # decides the ATT, whether or not any outcome is predicted exactly.
+        # decides the ATT, whether or not any outcome is predicted exactly. The large treated
+        # cell makes sure that it is not the cell's own column that goes.
         last = {"logit": (10, 8), "poisson": (0, 5), "ols": (0, 5)}[method][0 if separated else 1]
         rows = []
         for g, t, mean in ((0, 2, 3), (0, 3, 4), (3, 1, 6), (3, 3, last)):
-            for i in range(10):
-                y = float(i < mean) if method == "logit" else float(max(mean + (-1) ** i, 0))
-                rows.append((100 * g + i, t, g, y if mean else 0.0))
+            for i in range(100 if (g, t) == (3, 3) else 20):
+                y = float(i % 10 < mean) if method == "logit" else float(mean + (-1) ** i)
+                rows.append((1000 * g + i, t, g, y if mean else 0.0))
         df = pd.DataFrame(rows, columns=["unit", "period", "g", "y"])
         keys = dict(outcome="y", unit="unit", time="period", first_treat="g")
         est = WooldridgeDiD(
