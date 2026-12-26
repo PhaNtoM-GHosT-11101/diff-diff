@@ -13,8 +13,9 @@
   cohort or period effect was dropped as collinear, with only a rank warning, or none with
   `rank_deficient_action="silent"`. `fit()` now raises `ValueError` naming the cells, as fits with
   covariates already did. Fits that demean the data (the default OLS fit) refuse when the demeaned
-  columns show the tie. When demeaning converges slowly it can stay hidden, as before, and the
-  standard error is then enormous.
+  columns show the tie. When demeaning converges slowly it can stay hidden, as before: the fit then
+  reports an ATT that is not identified, usually with an enormous standard error, but with a small
+  one if the outcome has almost no noise.
 - **`WooldridgeDiD(cohort_trends=True)` with a covariate that has a time trend, such as age**:
   `cohort_trend_coefs` reported a slope that the data cannot determine and that changed with the
   covariate's units. It is now NaN, and a warning names the cohort. The ATTs are unchanged (#1071).
