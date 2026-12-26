@@ -18,9 +18,9 @@
   numerically whether the model has a finite estimate"): with groups of only zero counts and a
   covariate that varies at least 50 times less before treatment, a treated covariate value on or
   near the edge of the range of the zero counts could raise, depending on the row order. Such
-  close cases are now decided in exact arithmetic. Only an exact proof that the ATT is identified
-  is accepted, so nothing that was refused for a good reason is now estimated. A covariate that
-  varies about 10,000 times less is still refused (#1116).
+  close cases are now decided in exact arithmetic, except ties within an estimated rounding error
+  of at most `1e-10`, which count as identified as before. A covariate that varies about 10,000
+  times less is still refused (#1116).
 - **`WooldridgeDiD(method="poisson")` with groups of only zero counts could, rarely, report an ATT
   that is not identified**: SciPy's `nnls` (seen in 1.18) sometimes returns weights that miss the
   target and reports a distance of zero. The distance is now recomputed, and another search is

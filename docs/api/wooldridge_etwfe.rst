@@ -219,8 +219,11 @@ Logit for binary outcomes
 The logit fit makes the same check for groups whose outcomes are all 0 or all 1, and for
 groups that a covariate splits into zeros and ones without error. With no events among
 never-treated units, for example, it raises ``ValueError`` and names the cells whose
-counterfactual is not identified. With events before treatment and none after, the
-counterfactual probability is exactly zero, and the fit reports the ATT with a warning.
+counterfactual is not identified. If the comparison units have events before treatment and none
+after, and the treated units have both outcomes before treatment (without covariates), the
+counterfactual probability is exactly zero, and the fit reports the ATT with a warning. If all
+treated units have the event before treatment, the two groups pull the counterfactual in opposite
+directions: it is not identified, and the fit raises.
 
 Aggregation Methods
 -------------------

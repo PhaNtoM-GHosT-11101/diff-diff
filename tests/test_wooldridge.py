@@ -6243,6 +6243,32 @@ class TestLogitSeparatedOutcomes:
             warnings.simplefilter("ignore")
             return WooldridgeDiD(method="logit", cluster=False).fit(df, **self.KW, **kwargs)
 
+    @pytest.mark.parametrize("gap", [1e-3, 1e-6, 1e-8])
+    def test_covariate_splits_outcomes_within_a_short_distance(self, gap):
+        """Zeros and ones separated by a very steep slope in the treated post cell only."""
+        cells = {c: [0.3, 0.3, 0.5, 0.5] * 5 for c in ((0, 1), (0, 2), (2, 1))}
+        cells[2, 2] = [0, 0, 1, 1] * 5
+        x = {c: [-1.0, 1.0] * 10 for c in cells}
+        x[2, 2] = [-1.0, -gap, gap, 1.0] * 5
+        with pytest.warns(UserWarning, match="predicted exactly"):
+            res = WooldridgeDiD(method="logit", cluster=False).fit(
+                self._frame(cells, x), xtvar=["x"], **self.KW
+            )
+        assert res.att == pytest.approx(0.1, abs=1e-8)
+        assert res.se > 0
+
+    def test_a_warning_from_another_thread_does_not_stop_the_refit(self, monkeypatch):
+        solve = wooldridge_module.solve_logit
+
+        def noisy(*args, **kwargs):
+            warnings.warn("unrelated", UserWarning)
+            return solve(*args, **kwargs)
+
+        cells = {(0, 1): [0, 1] * 5, (0, 2): [0] * 10, (2, 1): [0, 1] * 5, (2, 2): [0, 1] * 5}
+        plain = self._fit(self._frame(cells))
+        monkeypatch.setattr(wooldridge_module, "solve_logit", noisy)
+        assert self._fit(self._frame(cells)).att == plain.att == pytest.approx(0.5)
+
     @pytest.mark.parametrize("post", ["zeros", "mixed", "ones"])
     @pytest.mark.parametrize("treated_pre", ["zeros", "mixed", "ones"])
     @pytest.mark.parametrize("control_post", ["zeros", "mixed", "ones"])

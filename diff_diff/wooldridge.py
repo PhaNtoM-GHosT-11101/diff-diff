@@ -171,13 +171,6 @@ def _row_space_svd(rows: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     return sv, vt
 
 
-# How the warnings of ``solve_logit`` about separation begin.
-_LOGIT_SEPARATION_WARNINGS = (
-    "Logistic regression did not converge",
-    "Large coefficients detected",
-    "Near-separation detected",
-)
-
 # Observations that a logit or Poisson fit can predict without error, in words.
 _PREDICTED_EXACTLY = {
     "poisson": "have only zero outcomes",
@@ -541,9 +534,9 @@ def _separated_outcomes(
             return moving
 
         # The solver can fail with a wide bound, depending on the order of the rows, and a
-        # narrow one can be too short to separate rows that nearly tie. Any proof will do.
+        # bound can be too short to separate rows that nearly tie. Any proof will do.
         proven = None
-        for bound in (1e5, 1e3, 10.0):
+        for bound in (1e5, 1e3, 10.0, np.inf):
             try:
                 proven = split(bound)
             except ValueError:  # undecided in one of the steps
@@ -663,18 +656,19 @@ def _refit_logit(X: np.ndarray, y: np.ndarray, weights: Optional[np.ndarray]) ->
     Q, R = Q * root, R / root
     constant = Q.mean(axis=0)
     others = np.linalg.qr(constant[:, None], mode="complete")[0][:, 1:]
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        coef, _ = solve_logit(
-            Q @ others,
-            y,
-            max_iter=100,
-            check_separation=False,
-            rank_deficient_action="silent",
-            weights=weights,
-            epv_threshold=0.0,
-        )
-    if caught or not np.all(np.isfinite(coef)):  # the other warnings are switched off
+    solver: Dict[str, Any] = {}
+    coef, _ = solve_logit(
+        Q @ others,
+        y,
+        max_iter=100,
+        check_separation=False,
+        rank_deficient_action="silent",
+        weights=weights,
+        epv_threshold=0.0,
+        diagnostics_out=solver,
+        emit_fit_warnings=False,
+    )
+    if not (solver["converged"] and np.all(np.isfinite(coef))):
         raise ValueError(
             "method='logit': the fit did not converge, so it has no usable estimate. Likely "
             "causes: weights that differ by many orders of magnitude, or nearly collinear "
@@ -3828,14 +3822,15 @@ class WooldridgeDiD(BaseEstimator):
                 f"method='logit': the outcome is {weighted_y[0]:.0f} in every row with positive "
                 "weight, so there is no finite fit."
             )
-        with warnings.catch_warnings(record=True) as solver_warnings:
-            warnings.simplefilter("always")
-            beta, probs = solve_logit(
-                X_full,
-                y,
-                rank_deficient_action=self.rank_deficient_action,
-                weights=survey_weights,
-            )
+        solver: Dict[str, Any] = {}
+        beta, probs = solve_logit(
+            X_full,
+            y,
+            rank_deficient_action=self.rank_deficient_action,
+            weights=survey_weights,
+            diagnostics_out=solver,
+            emit_fit_warnings=False,  # see below
+        )
         X_with_intercept = np.column_stack([np.ones(len(y)), X_full])
         if raw_sizes is not None:
             _require_cells_not_aliased(
@@ -3883,10 +3878,9 @@ class WooldridgeDiD(BaseEstimator):
             )
             _require_counterfactuals(lost, "logit")
             directions = directions @ determined
-        for w in solver_warnings:
-            # The refit replaces a fit that could not converge.
-            if not (separated.any() and str(w.message).startswith(_LOGIT_SEPARATION_WARNINGS)):
-                warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+        if not separated.any():  # otherwise the refit replaces that fit
+            for message in solver["fit_warnings"]:
+                warnings.warn(message, UserWarning)
         if separated.any():
             rest = ~separated if survey_weights is None else ~separated & (survey_weights > 0)
             beta_clean = directions @ _refit_logit(
