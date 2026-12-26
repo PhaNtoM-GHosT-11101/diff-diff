@@ -302,6 +302,7 @@ def test_honest_did_reads_months_as_months(panel, form):
     [
         ["2023-11", "2023-12", "2024-01-01", "2024-02-01", "2024-03", "2024-04"],
         ["2024-01", "2024-01-02", "2024-01-03", "2024-01-05", "2024-01-06", "2024-01-07"],
+        ["202310", "202311", "202312", "2024-02", "2024-03", "2024-04"],
         ["2023", "2023-02", "2023-03", "2023-04", "2023-05", "2023-06"],
         ["2023-Q1", "2023-Q2", "2023-Q3", "2023-Q4", "2024", "2024-Q2"],
         ["2022-Q3", "2022-Q4", "2023Q1", "2023Q2", "2023Q3", "2023Q4"],
@@ -320,7 +321,11 @@ def test_long_steps_beyond_the_nanosecond_range():
 
     months = [np.datetime64(f"16{y:02d}-{m:02d}-01", "s") for y in (0, 1) for m in range(1, 13)]
     days = [np.timedelta64(120_000 + k, "D").astype("timedelta64[s]") for k in range(6)]
-    for labels in (months, days):
+    mondays = [
+        np.datetime64(f"10001-{m:02d}-{d:02d}", "s")
+        for m, d in ((1, 1), (2, 5), (3, 5), (4, 2), (5, 7), (6, 4))
+    ]
+    for labels in (months, days, mondays):
         assert _long_steps(labels) == []
         assert _long_steps([*labels[:2], *labels[3:]]) == [(labels[1], labels[3])]
 

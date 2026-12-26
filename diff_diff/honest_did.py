@@ -667,7 +667,7 @@ def _iso_positions(labels: List[str]) -> Iterator[List[int]]:
     elif all(re.fullmatch(r"\d{4}-\d\d-\d\d", t) for t in labels):
         with contextlib.suppress(ValueError):
             yield from _elapsed_positions([datetime.datetime.fromisoformat(t) for t in labels])
-    elif all(re.fullmatch(r"\d{4}(-\d\d(-\d\d)?|-?Q[1-4])?", t) for t in labels):
+    elif all(re.fullmatch(r"\d{4}(-?\d\d(-?\d\d)?|-?Q[1-4])?", t) for t in labels):
         raise ValueError(
             "HonestDiD needs evenly spaced periods, and cannot compare the steps between "
             f"period labels in different date formats: {', '.join(labels[:8])}. Use one format "
@@ -678,7 +678,8 @@ def _iso_positions(labels: List[str]) -> Iterator[List[int]]:
 def _date_positions(dates: List[Any]) -> Iterator[List[int]]:
     """Period numbers of dates whose distances in days are uneven, by calendar."""
     if all(d.day_of_week < 5 for d in dates):  # Friday to Monday is one step
-        yield [int(np.busday_count("1970-01-01", d.date())) for d in dates]
+        days = np.array([d.to_datetime64().astype("datetime64[D]") for d in dates])
+        yield np.busday_count("1970-01-01", days).tolist()
     # One date per month: the same day (or the last one of a shorter month), the first or last
     # business day, the third or last Friday, ... all lie within one week of the month,
     # counted from its start or its end.
