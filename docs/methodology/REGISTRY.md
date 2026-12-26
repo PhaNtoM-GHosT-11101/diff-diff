@@ -641,6 +641,12 @@ retired at 4.0 with it, row M-007 done).
   reference. When its labels do not increase in the declared order (months 11, 12, 1,
   2), `PreTrendsPower` cannot read distances from them and falls back to the
   count-based direction, with a warning.
+  `ChaisemartinDHaultfoeuille`, `twowayfeweights`, `SyntheticDiD`, `SyntheticControl`, `TROP`,
+  `profile_panel` and the panel, placebo and parallel-trends helpers follow the same rule (until
+  4.3 they sorted by label, which gave wrong estimates or an error, except in `twowayfeweights`,
+  whose weights do not depend on the order). They count observed periods,
+  so a category without rows is skipped as a missing year in a numeric column is; the slopes of
+  `check_parallel_trends` measure time in declared steps, as they do in units of a numeric column.
 
 *Inference:*
 - **Note:** Standard errors at the rounding level of the outcome are withheld, in static
