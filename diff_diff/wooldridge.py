@@ -3906,26 +3906,30 @@ class WooldridgeDiD(BaseEstimator):
             # Rows with a probability of 0 or 1 add nothing to the variance but stay in the
             # sample counts.
             info = np.maximum(probs * (1 - probs), np.finfo(np.float64).tiny)
-            if not directions.shape[1]:  # every outcome is predicted exactly
-                vcov_reduced = np.zeros((0, 0))
-            else:
+            if directions.shape[1]:
                 X_vcov, directions = _information_basis(
                     X_with_intercept @ directions, directions, info, survey_weights, "logit"
                 )
-                if _has_survey:
-                    from diff_diff.survey import compute_survey_vcov
+            else:
+                # Every outcome is predicted exactly and all scores are zero. A placeholder
+                # column on which no ATT depends keeps the checks of the design and an
+                # undefined variance (one PSU).
+                X_vcov, directions = np.ones((len(y), 1)), np.zeros((len(beta), 1))
+                info = np.ones(len(y))
+            if _has_survey:
+                from diff_diff.survey import compute_survey_vcov
 
-                    vcov_reduced = compute_survey_vcov(
-                        X_vcov * np.sqrt(info)[:, None], resids / np.sqrt(info), resolved
-                    )
-                else:
-                    vcov_reduced = compute_robust_vcov(
-                        X_vcov,
-                        resids,
-                        cluster_ids=cluster_ids,
-                        weights=info,
-                        weight_type="aweight",
-                    )
+                vcov_reduced = compute_survey_vcov(
+                    X_vcov * np.sqrt(info)[:, None], resids / np.sqrt(info), resolved
+                )
+            else:
+                vcov_reduced = compute_robust_vcov(
+                    X_vcov,
+                    resids,
+                    cluster_ids=cluster_ids,
+                    weights=info,
+                    weight_type="aweight",
+                )
         elif _has_survey:
             # X_tilde trick: transform design matrix so compute_survey_vcov
             # produces the correct QMLE sandwich for nonlinear models.

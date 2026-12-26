@@ -5,7 +5,7 @@
   depended on the solver's iteration limit (from 0.07 to 7e5 in one example). As in the Poisson
   fit, `fit()` now raises `ValueError` naming the cells whose counterfactual is not identified.
   When all are identified, it warns and reports the ATTs with standard errors that use only what
-  the data determine. An outcome with the same value in the whole sample raises too. Other logit
+  the data determine. An outcome that is 0 or 1 in every row raises too. Other logit
   fits are unchanged to the last digit (#1090).
 - **`WooldridgeDiD(cohort_trends=True)` with a covariate that has a time trend, such as age**:
   `cohort_trend_coefs` reported a slope that the data cannot determine and that changed with the

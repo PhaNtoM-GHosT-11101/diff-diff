@@ -6243,6 +6243,34 @@ class TestLogitSeparatedOutcomes:
             warnings.simplefilter("ignore")
             return WooldridgeDiD(method="logit", cluster=False).fit(df, **self.KW, **kwargs)
 
+    def test_survey_design_is_checked_when_every_outcome_is_predicted_exactly(self):
+        cells = {(0, 1): [1] * 12, (0, 2): [0] * 12, (2, 1): [0] * 12, (2, 2): [1] * 12}
+        df = self._frame(cells).assign(few=12.0, many=100.0, one=1)
+
+        def fit(design, cluster=None):
+            with pytest.warns(UserWarning, match="predicted exactly"):
+                return WooldridgeDiD(method="logit", cluster=cluster).fit(
+                    df, survey_design=design, **self.KW
+                )
+
+        def ses(res):
+            res.aggregate("event_study")
+            rows = [*res.group_time_effects.values(), *res.event_study_effects.values()]
+            return np.array([res.se, *(r["se"] for r in rows)])
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with pytest.raises(ValueError, match="FPC"):
+                WooldridgeDiD(method="logit", cluster="unit").fit(
+                    df, survey_design=SurveyDesign(fpc="few"), **self.KW
+                )
+        valid = fit(SurveyDesign(fpc="many"), "unit")
+        assert valid.att == pytest.approx(1.0) and np.isnan(valid.p_value)
+        assert np.all(ses(valid) == 0)
+        single = fit(SurveyDesign(weights="w", psu="one"))
+        assert single.att == pytest.approx(1.0) and np.isnan(single.p_value)
+        assert np.all(np.isnan(ses(single)))
+
     @pytest.mark.parametrize("gap", [1e-3, 1e-6, 1e-8])
     def test_covariate_splits_outcomes_within_a_short_distance(self, gap):
         """Zeros and ones separated by a very steep slope in the treated post cell only."""
