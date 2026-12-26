@@ -293,8 +293,7 @@ class TestPlotEventStudy:
 
     def test_plot_with_existing_axes(self, twfe_es_results):
         """Test plotting on existing axes."""
-        matplotlib = pytest.importorskip("matplotlib")
-        plt = matplotlib.pyplot
+        plt = pytest.importorskip("matplotlib.pyplot")
 
         fig, ax = plt.subplots()
         returned_ax = plot_event_study(twfe_es_results, ax=ax, show=False)
@@ -767,8 +766,7 @@ class TestPlotEventStudyIntegration:
 
     def test_full_workflow_twfe_event_study(self):
         """Test full workflow with the TWFE event-study mode."""
-        matplotlib = pytest.importorskip("matplotlib")
-        plt = matplotlib.pyplot
+        plt = pytest.importorskip("matplotlib.pyplot")
 
         # Generate data
         data = generate_multi_period_data()
@@ -793,8 +791,7 @@ class TestPlotEventStudyIntegration:
 
     def test_full_workflow_callaway_santanna(self):
         """Test full workflow with CallawaySantAnna."""
-        matplotlib = pytest.importorskip("matplotlib")
-        plt = matplotlib.pyplot
+        plt = pytest.importorskip("matplotlib.pyplot")
 
         # Generate data
         data = generate_staggered_data()
@@ -912,10 +909,9 @@ def _zero_df_stacked_fit(zero_df=True):
 
 
 class TestPlotEventStudyUndefinedStoredInference:
-    """A results object passed directly has its intervals recomputed from the
-    SE. A row whose STORED interval is NaN while its SE is finite (inference
+    """A row whose STORED interval is NaN while its SE is finite (inference
     failed closed, e.g. a survey design with zero degrees of freedom) must not
-    get one back."""
+    get one computed from the SE."""
 
     def test_fit_has_finite_se_and_nan_intervals(self):
         results = _zero_df_stacked_fit()
@@ -1001,7 +997,7 @@ class TestPlotEventStudyUndefinedStoredInference:
         plt.close()
 
     def test_a_row_that_stores_no_interval_keeps_the_recomputed_one(self):
-        """Legacy rows without a ``conf_int`` key are still drawn from the SE."""
+        """Rows without a ``conf_int`` key are drawn from the SE."""
         pytest.importorskip("matplotlib")
         import matplotlib.pyplot as plt
 
@@ -1014,8 +1010,7 @@ class TestPlotEventStudyUndefinedStoredInference:
 
 
 class TestPlotEventStudyRawDCDHUndefinedInference:
-    """The raw dCDH route recomputes intervals from the SE too. An effect or
-    placebo horizon whose stored interval is NaN plots with no interval."""
+    """The raw dCDH route: an effect or placebo horizon whose stored interval is NaN plots with no interval."""
 
     @staticmethod
     def _dcdh(conf_int, placebo=None):
@@ -1053,14 +1048,13 @@ class TestPlotEventStudyRawDCDHUndefinedInference:
         assert len({p[0] for p in _plotted_points(ax)}) == 3
         plt.close()
 
-    def test_defined_effect_keeps_its_interval(self):
+    def test_defined_effect_draws_its_stored_interval(self):
         pytest.importorskip("matplotlib")
         import matplotlib.pyplot as plt
 
         ax = plot_event_study(self._dcdh((0.8, 2.0)), show=False)
         (interval,) = _plotted_intervals(ax).values()
-        half = 1.959963984540054 * 0.3
-        assert interval == pytest.approx((1.4 - half, 1.4 + half))
+        assert interval == pytest.approx((0.8, 2.0))
         plt.close()
 
     def test_plotly_draws_no_band_for_an_undefined_horizon(self):
@@ -1070,6 +1064,172 @@ class TestPlotEventStudyRawDCDHUndefinedInference:
             self._dcdh((float("nan"), float("nan"))), backend="plotly", show=False
         )
         assert not [t for t in fig.data if getattr(t, "fill", None) == "toself"]
+
+
+def _staggered_fit(name, **params):
+    """Fit one estimator whose results object plot_event_study accepts directly."""
+    import diff_diff as dd
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if name == "ContinuousDiD":
+            data = dd.generate_continuous_did_data(n_units=100, seed=1)
+            extra = {"first_treat": "first_treat", "dose": "dose"}
+        else:
+            data = dd.generate_staggered_data(n_units=60, n_periods=8, seed=3)
+            data["d"] = ((data.first_treat > 0) & (data.period >= data.first_treat)).astype(int)
+            extra = {"first_treat": "first_treat"}
+        if name == "ChaisemartinDHaultfoeuille":
+            extra = {"treatment": "d", "L_max": 3}
+        elif name == "LWDiD":
+            extra["treatment"] = "d"
+        elif name == "SpilloverDiD":
+            # Treated units near each other, the last ones far away.
+            data["lat"] = data["unit"] * 0.01 + 10.0 * (data["first_treat"] == 0)
+            data["lon"] = 0.0
+            params = dict(
+                params,
+                rings=[0.0, 5.0, 20.0],
+                d_bar=20.0,
+                conley_coords=("lat", "lon"),
+                event_study=True,
+                horizon_max=2,
+            )
+        return getattr(dd, name)(**params).fit(
+            data, outcome="outcome", unit="unit", time="period", **extra
+        )
+
+
+_BOOT = {"n_bootstrap": 99, "seed": 1}
+_DIRECT_FITS = [
+    ("SunAbraham", {}),
+    ("SunAbraham", _BOOT),
+    ("StackedDiD", {"kappa_pre": 2, "kappa_post": 2}),
+    ("SpilloverDiD", {}),
+    ("LWDiD", {}),
+    ("ImputationDiD", _BOOT),
+    ("TwoStageDiD", _BOOT),
+    ("ContinuousDiD", _BOOT),
+    ("ChaisemartinDHaultfoeuille", _BOOT),
+]
+
+
+class TestPlotEventStudyStoredIntervals:
+    """A results object passed directly is drawn with the intervals its fit
+    stored, at the level of the fit (#1169)."""
+
+    @staticmethod
+    def _stored(results, use_cband=True):
+        """{position: interval} of the estimated rows, positions as in the plot."""
+        rows = dict(getattr(results, "placebo_event_study", None) or {})
+        if hasattr(results, "placebo_event_study"):
+            rows[0] = {"is_reference": True}
+        rows.update(results.event_study_effects)
+        out = {}
+        for x, period in enumerate(sorted(rows)):
+            row = rows[period]
+            if row.get("is_reference"):
+                continue
+            ci = (use_cband and row.get("cband_conf_int")) or row["conf_int"]
+            if np.isfinite(ci[0]) and np.isfinite(ci[1]):
+                out[float(x)] = (float(ci[0]), float(ci[1]))
+        assert len(out) >= 3
+        return out
+
+    @pytest.mark.parametrize("use_cband", [True, False])
+    @pytest.mark.parametrize("name,params", _DIRECT_FITS)
+    def test_matplotlib_draws_the_stored_intervals(self, name, params, use_cband):
+        pytest.importorskip("matplotlib")
+        import matplotlib.pyplot as plt
+
+        results = _staggered_fit(name, alpha=0.1, **params)
+        ax = plot_event_study(results, alpha=0.1, use_cband=use_cband, show=False)
+        drawn = {x: ci for x, ci in _plotted_intervals(ax).items() if ci != (0.0, 0.0)}
+        stored = self._stored(results, use_cband)
+        assert drawn.keys() == stored.keys()
+        for x, ci in stored.items():
+            np.testing.assert_allclose(drawn[x], ci, rtol=0, atol=1e-10)
+        plt.close()
+
+    @pytest.mark.parametrize("name,params", _DIRECT_FITS)
+    def test_plotly_draws_the_stored_intervals(self, name, params):
+        pytest.importorskip("plotly")
+
+        results = _staggered_fit(name, alpha=0.1, **params)
+        fig = plot_event_study(results, alpha=0.1, backend="plotly", show=False)
+        points = set()
+        for trace in fig.data:
+            if trace.mode != "markers":
+                points |= {(float(x), float(y)) for x, y in zip(trace.x, trace.y) if y is not None}
+        for x, (lower, upper) in self._stored(results).items():
+            ys = [y for px, y in points if px == x]
+            assert min(ys) == pytest.approx(lower) and max(ys) == pytest.approx(upper)
+
+    @pytest.mark.parametrize("name,params", _DIRECT_FITS)
+    def test_a_different_alpha_warns_and_changes_nothing(self, name, params):
+        pytest.importorskip("matplotlib")
+        import matplotlib.pyplot as plt
+
+        results = _staggered_fit(name, alpha=0.1, **params)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            same = _plotted_intervals(plot_event_study(results, alpha=0.1, show=False))
+        with pytest.warns(
+            UserWarning, match=rf"does not apply to a {type(results).__name__} .*fit's alpha=0\.1 "
+        ):
+            other = _plotted_intervals(plot_event_study(results, show=False))
+        assert other == same
+        plt.close("all")
+
+    def test_a_finite_band_wins_and_a_missing_one_falls_back(self):
+        """use_cband=True: the band where finite, else the stored interval."""
+        pytest.importorskip("matplotlib")
+        import matplotlib.pyplot as plt
+
+        results = _staggered_fit("SunAbraham")
+        surface = results.event_study_effects
+        surface[0]["cband_conf_int"] = (-9.0, 9.0)
+        surface[1]["cband_conf_int"] = (np.nan, np.nan)
+        x0, x1 = (float(sorted(surface).index(h)) for h in (0, 1))
+        for use_cband, first in ((True, (-9.0, 9.0)), (False, surface[0]["conf_int"])):
+            drawn = _plotted_intervals(plot_event_study(results, use_cband=use_cband, show=False))
+            assert drawn[x0] == pytest.approx(first)
+            assert drawn[x1] == pytest.approx(surface[1]["conf_int"])
+        plt.close("all")
+
+    def test_explicit_reference_still_computes_from_the_se_at_alpha(self):
+        pytest.importorskip("matplotlib")
+        import matplotlib.pyplot as plt
+
+        results = _staggered_fit("SunAbraham", **_BOOT)
+        surface = results.event_study_effects
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ax = plot_event_study(results, reference_period=0, alpha=0.1, show=False)
+        drawn = _plotted_intervals(ax)
+        x0, x1 = (float(sorted(surface).index(h)) for h in (0, 1))
+        assert x0 not in drawn
+        center = surface[1]["effect"] - surface[0]["effect"]
+        half = 1.6448536269514722 * surface[1]["se"]
+        assert drawn[x1] == pytest.approx((center - half, center + half))
+        plt.close()
+
+    def test_wooldridge_method_draws_the_stored_intervals(self):
+        pytest.importorskip("matplotlib")
+        import matplotlib.pyplot as plt
+
+        results = _staggered_fit("WooldridgeDiD", alpha=0.1)
+        fig, ax = plt.subplots()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            results.plot_event_study(ax=ax, show=False)
+        drawn = _plotted_intervals(ax)
+        stored = self._stored(results)
+        assert drawn.keys() == stored.keys()
+        for x, ci in stored.items():
+            np.testing.assert_allclose(drawn[x], ci, rtol=0, atol=1e-10)
+        assert not ax.patches  # no pre-period shading, as before
+        plt.close()
 
 
 class TestPlotEventStudyFittedUndefinedRow:
@@ -1371,6 +1531,24 @@ _IDIOM_PRODUCERS = [
     "HeterogeneousAdoptionDiD",
     "TwoWayFixedEffects",
 ]
+
+
+@pytest.mark.parametrize("reference", [None, 0, 1])
+def test_dcdh_results_object_and_table_agree_on_the_reference_period(reference):
+    plt = pytest.importorskip("matplotlib.pyplot")
+    results = _idiom_fit("ChaisemartinDHaultfoeuille")
+    drawn = []
+    for source in (results, results.aggregate("event_study")):
+        ax = plot_event_study(source, reference_period=reference, show=False)
+        bars = [s for c in ax.collections if hasattr(c, "get_segments") for s in c.get_segments()]
+        drawn.append((_plotted_points(ax), np.sort(np.array(bars)[:, :, 1], axis=None)))
+        plt.close()
+    np.testing.assert_allclose(drawn[0][0], drawn[1][0], atol=1e-12)
+    np.testing.assert_allclose(drawn[0][1], drawn[1][1], atol=1e-12)
+    # Horizon 0 is the reference of the fit; it moves when another one is chosen.
+    shift = results.event_study_effects[1]["effect"] if reference == 1 else 0.0
+    horizons = sorted({0, *results.event_study_effects, *(results.placebo_event_study or {})})
+    assert drawn[0][0][horizons.index(0)][1] == pytest.approx(-shift, abs=1e-12)
 
 
 class TestEventStudyIdiomContract:

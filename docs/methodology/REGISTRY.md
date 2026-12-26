@@ -8145,17 +8145,22 @@ should be a deliberate user choice.
   normalization is accepted only when the chosen period is one of the marked rows (a no-op
   shift); any other period raises `ValueError`, because each anchor is a constraint under
   its own cohort base and no single shift represents them faithfully
-- **Note (undefined stored inference on the raw-results routes):** a results object passed
-  directly (not its `aggregate("event_study")` container) has its intervals recomputed
-  from the SE, on the generic `event_study_effects` route and on the dCDH route (effects
-  and placebo horizons). A row whose STORED interval is not fully finite (either endpoint missing or
-  non-finite) while its SE is finite and positive - inference the producer failed closed, such as a survey design with zero
-  degrees of freedom - is exempt: no interval is recomputed for it, on the pointwise or
-  the band channel, with or without an explicit `reference_period=`. Before this rule a
-  zero-df `StackedDiDResults` plotted directly showed 95% normal-theory intervals for
-  estimates whose inference was undefined. The auto-inferred reference row keeps its
-  zero-width constraint bar. On the matplotlib backend such a row is a point with no
-  error bar. On the plotly backend the band stops at such a row (Note on gaps below).
+- **Note (stored intervals on every results route):** a results object passed directly
+  (the generic `event_study_effects` route and the dCDH route, effects and placebo
+  horizons) is drawn with the intervals its fit stored, by the same rule as its
+  `aggregate("event_study")` container: the simultaneous band where `use_cband=True` and
+  the row has a finite one, else the stored pointwise interval, at the level of the fit. A
+  `UserWarning` names that level if it differs from `alpha`, which does not apply. A row
+  whose stored interval is not fully finite (either endpoint missing or non-finite) had its
+  inference withheld by the producer, such as a survey design with zero degrees of freedom:
+  no interval is computed for it, with or without an explicit `reference_period=`. Only
+  these intervals are computed from the SE at `alpha`: `effects=`/`se=` and DataFrame input
+  without a band, a row of a hand-built surface that stores no `conf_int`, and the replot
+  around an explicit `reference_period=` (above). The auto-inferred reference row keeps its
+  zero-width constraint bar. On the matplotlib backend a row without an interval is a point
+  with no error bar. On the plotly backend the band stops at such a row (Note on gaps
+  below). Until 4.3 a results object was drawn with `effect +/- z*SE` at the plot's `alpha`,
+  which replaced bootstrap percentile and t intervals and the level of the fit (#1169).
 - **Note (WooldridgeDiD route):** a `WooldridgeDiDResults` passed to `plot_event_study` is
   converted to the unified `EventStudyResults` container at entry
   (`build_event_study_surface`) and takes the container route end to end: its stored
@@ -8167,7 +8172,8 @@ should be a deliberate user choice.
   recomputes pointwise from the SE): on every container-route input, a row whose STORED
   pointwise interval is NaN gets a NaN SE before that recomputation, so its normalized point
   estimate plots with no interval. Inference a producer disabled (cohort-share weights, an
-  undefined design df) is never revived by normalizing. A fit on which `aggregate('event_study')` has
+  undefined design df) is never revived by normalizing. The method
+  `WooldridgeDiDResults.plot_event_study()` takes the same route. A fit on which `aggregate('event_study')` has
   not been called raises the surface builder's `ValueError` (previously the raw result
   raised `KeyError: 'effect'`, because its native dict is keyed `att`).
 - **Note (zero-SE pointwise gate, `plot_group_effects` twin):** the pointwise
@@ -8182,9 +8188,8 @@ should be a deliberate user choice.
   "retained for auto-inferred" rule above (the reference is resolved from the
   `reference_period` attribute or the row's `is_reference` key - 4.0, [M-093] item 8a - never
   from a count) - the `effect == 0` conjunct stops the `-1`
-  reference fallback from retaining a genuinely estimated zero-SE row (a degenerate
-  estimated row with effect exactly 0 and se 0 at the fallback position retains today's
-  bar - today's behavior preserved, not a new defect). The dCDH route's synthesized
+  reference fallback from retaining a genuinely estimated zero-SE row, and an estimated row
+  whose stored interval is NaN never gets a bar. The dCDH route's synthesized
   reference carries `se = NaN` and keeps its hollow-marker-no-bar rendering, unchanged.
 - **Note (gaps in plotly bands):** the plotly renderers of `plot_event_study`,
   `plot_honest_event_study`, `plot_sensitivity` and `plot_dose_response` draw one closed

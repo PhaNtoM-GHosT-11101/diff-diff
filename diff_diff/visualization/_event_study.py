@@ -104,11 +104,13 @@ def plot_event_study(
 
     Parameters
     ----------
-    results : CallawaySantAnnaResults, EventStudyResults, or DataFrame, optional
-        Results object from CallawaySantAnna, a unified
+    results : EventStudyResults, results object, or DataFrame, optional
+        A unified
         :class:`~diff_diff.results_base.EventStudyResults` container (from
         any producer's ``aggregate('event_study')`` or
-        ``build_event_study_surface``), a
+        ``build_event_study_surface``), a results object that carries an
+        event study (for example from SunAbraham, StackedDiD or
+        ChaisemartinDHaultfoeuille), a
         :class:`~diff_diff.WooldridgeDiDResults` on which
         ``aggregate('event_study')`` has been called (it is converted to
         the unified container, so its stored intervals are drawn as-is;
@@ -134,13 +136,15 @@ def plot_event_study(
     post_periods : list, optional
         List of post-treatment periods. Used for shading.
     alpha : float, default=0.05
-        Significance level for confidence intervals. Applies to intervals
-        recomputed from the SE (dict/DataFrame-without-cband inputs and
-        explicit-normalization replots). An ``EventStudyResults``
-        container's STORED intervals are drawn at the fit's own level -
-        bootstrap/t-based intervals cannot be re-leveled from the SE - and
-        a ``UserWarning`` names the mismatch when it differs from
-        ``alpha``.
+        Significance level for confidence intervals computed from the SE
+        (dict inputs, DataFrame rows without a band or with
+        ``use_cband=False``, and any input with an explicit
+        ``reference_period`` that normalizes the effects). The intervals
+        stored in an ``EventStudyResults`` container or a results object are
+        drawn as they are, at the level of the fit - bootstrap/t-based
+        intervals cannot be re-leveled from the SE - and a ``UserWarning``
+        names the mismatch when it differs from ``alpha``. An estimate whose
+        stored interval is NaN is drawn without one.
     figsize : tuple, default=(10, 6)
         Figure size (width, height) in inches.
     title : str, default="Event Study"
@@ -172,9 +176,9 @@ def plot_event_study(
     show : bool, default=True
         Whether to call plt.show() at the end.
     use_cband : bool, default=True
-        Whether to use simultaneous confidence band CIs when available
-        from CallawaySantAnna results. When False, pointwise CIs from
-        ``alpha`` are used regardless.
+        Whether to use simultaneous confidence band CIs when available.
+        When False, pointwise CIs are used: the stored ones, or for input
+        without stored intervals those computed from the SE at ``alpha``.
     backend : str, default="matplotlib"
         Plotting backend: ``"matplotlib"`` for static plots or
         ``"plotly"`` for interactive plots.
@@ -273,7 +277,7 @@ def plot_event_study(
             reference_marks,
         ) = _extract_plot_data(results, periods, pre_periods, post_periods, reference_period)
         # Rows whose STORED inference is undefined (a NaN stored pointwise
-        # interval on a route that carries one - the container route). Their
+        # interval on a route that carries one). Their
         # inference was disabled by the producer (e.g. WooldridgeDiD
         # ``weights="cohort_share"``, whose conditional-on-shares SE stays
         # finite while t/p/CI fail closed to NaN), so no interval may be
@@ -301,10 +305,9 @@ def plot_event_study(
             reference_period_explicit = False
         # Channel selection: the band channel when the user wants
         # simultaneous bands; otherwise the POINTWISE channel - the
-        # producer's stored intervals (NaN preserved), for input routes
-        # that carry one. Routes without a pointwise channel keep the
-        # legacy behavior (overrides cleared -> pointwise recomputation
-        # from the SE downstream).
+        # producer's stored intervals (NaN preserved). An input without
+        # stored intervals (a DataFrame, a hand-built surface) has none:
+        # its intervals are computed from the SE downstream.
         if not use_cband:
             ci_lower_override = pw_lower_override
             ci_upper_override = pw_upper_override
@@ -360,29 +363,32 @@ def plot_event_study(
             ci_lower_override = None
             ci_upper_override = None
 
-    # An EventStudyResults container's stored intervals are at the FIT's
-    # level - bootstrap-percentile / survey-t / Bell-McCaffrey intervals
-    # cannot be reconstructed from the SE at another level - so ``alpha``
-    # does not apply to them. Warn instead of silently relabeling coverage.
-    # (The explicit-normalization path above discards the overrides and
-    # recomputes at the requested ``alpha``, so it never reaches here with
-    # overrides active.)
-    if results is not None and ci_lower_override is not None:
-        from diff_diff.results_base import EventStudyResults, _coverage_pct
+    # Stored intervals are at the FIT's level - bootstrap-percentile /
+    # survey-t / Bell-McCaffrey intervals cannot be reconstructed from the SE
+    # at another level - so ``alpha`` does not apply to them. Warn instead of
+    # silently relabeling coverage. (The explicit-normalization path above
+    # discards the overrides and recomputes at the requested ``alpha``, so it
+    # never reaches here with overrides active. A DataFrame carries no level.)
+    if ci_lower_override is not None and not isinstance(results, pd.DataFrame):
+        from diff_diff.results_base import _coverage_pct
 
-        if isinstance(results, EventStudyResults):
-            stored_alpha = getattr(results, "alpha", None)
-            if stored_alpha is not None and not np.isclose(float(stored_alpha), alpha, atol=0):
-                warnings.warn(
-                    f"plot_event_study(alpha={alpha}) does not apply to an "
-                    "EventStudyResults container: the stored intervals "
-                    f"drawn here are at the fit's alpha={stored_alpha} "
-                    f"({_coverage_pct(stored_alpha)}% coverage). "
-                    "Re-aggregate from a fit at the desired level to "
-                    "change the plotted coverage.",
-                    UserWarning,
-                    stacklevel=2,
-                )
+        stored_alpha = getattr(results, "alpha", None)
+        if stored_alpha is not None and not np.isclose(float(stored_alpha), alpha, atol=0):
+            owner, remedy = (
+                ("an EventStudyResults container", "Re-aggregate from a fit")
+                if isinstance(results, EventStudyResults)
+                else (f"a {type(results).__name__} object", "Fit the estimator")
+            )
+            warnings.warn(
+                f"plot_event_study(alpha={alpha}) does not apply to {owner}: "
+                "the stored intervals "
+                f"drawn here are at the fit's alpha={stored_alpha} "
+                f"({_coverage_pct(stored_alpha)}% coverage). "
+                f"{remedy} at the desired level to "
+                "change the plotted coverage.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     plot_data = []
     skipped = False  # a period without an estimate since the last plotted one
@@ -759,33 +765,49 @@ def _render_event_study_plotly(
     return fig
 
 
-def _stored_inference_undefined(entry: Dict[str, Any]) -> bool:
-    """A row of a raw ``event_study_effects``-style dict whose STORED
-    inference is undefined: a finite, positive SE with a stored interval that
-    is not fully finite - either endpoint missing or non-finite (the producer
-    failed inference closed, e.g. a survey design with zero degrees of
-    freedom). Reference rows are constraints, not estimates, and never
-    qualify, and a row that stores no interval at all keeps the legacy
-    recomputation. The raw routes recompute intervals from the SE, so such
-    rows are handed back on the pointwise channel as NaN."""
+def _stored_interval(entry: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    """The pointwise interval stored in a row of an ``event_study_effects`` dict.
+
+    None for a row that stores none (a hand-built surface: its interval comes from
+    the SE) and for a reference row (a constraint, not an estimate). ``(nan, nan)``
+    unless both endpoints are finite: the producer withheld the interval."""
     if entry.get("is_reference", False):
-        return False
-    stored_ci = entry.get("conf_int")
-    stored_se = entry.get("se")
-    if stored_ci is None or stored_se is None:
-        return False
+        return None
     try:
-        lower, upper = stored_ci
+        lower, upper = entry["conf_int"]
+    except (KeyError, TypeError, ValueError):
+        return None
+    try:
+        lower, upper = float(lower), float(upper)
     except (TypeError, ValueError):
-        return False
+        return np.nan, np.nan
+    return (lower, upper) if np.isfinite(lower) and np.isfinite(upper) else (np.nan, np.nan)
 
-    def _finite(value: Any) -> bool:
-        try:
-            return value is not None and bool(np.isfinite(value))
-        except TypeError:
-            return False
 
-    return bool(_finite(stored_se) and stored_se > 0 and not (_finite(lower) and _finite(upper)))
+def _stored_interval_channels(
+    rows: Dict[Any, Dict[str, Any]],
+) -> Tuple[Optional[Dict], Optional[Dict], Optional[Dict], Optional[Dict]]:
+    """Band and pointwise channels of an ``event_study_effects`` dict.
+
+    Returns ``(band_lower, band_upper, pointwise_lower, pointwise_upper)`` with the
+    rule of the ``EventStudyResults`` route: the band channel is the simultaneous
+    band where finite, else the stored pointwise interval. A row in neither channel
+    stores no interval."""
+    pointwise: Dict[Any, Tuple[float, float]] = {}
+    for period, entry in rows.items():
+        interval = _stored_interval(entry)
+        if interval is not None:
+            pointwise[period] = interval
+    band = dict(pointwise)
+    for period, entry in rows.items():
+        cband = entry.get("cband_conf_int")
+        if cband is not None and np.isfinite(cband[0]) and np.isfinite(cband[1]):
+            band[period] = (float(cband[0]), float(cband[1]))
+
+    def _side(channel: Dict[Any, Tuple[float, float]], i: int) -> Optional[Dict]:
+        return {period: ci[i] for period, ci in channel.items()} or None
+
+    return _side(band, 0), _side(band, 1), _side(pointwise, 0), _side(pointwise, 1)
 
 
 def _extract_plot_data(
@@ -1052,41 +1074,17 @@ def _extract_plot_data(
     # dCDH results also have event_study_effects but additionally have
     # placebo_event_study with negative horizon keys.
     if hasattr(results, "placebo_event_study") and hasattr(results, "L_max"):
-        effects = {}
-        se_dict: Dict = {}
-        ci_lower_override = {}
-        ci_upper_override = {}
-        has_cband = False
-        # Rows whose stored inference is undefined (see the generic branch).
-        dcdh_undefined: Dict[Any, float] = {}
-
-        # Merge placebo horizons (negative keys)
-        if results.placebo_event_study:
-            for h, entry in results.placebo_event_study.items():
-                effects[h] = entry["effect"]
-                se_dict[h] = entry["se"]
-                if "cband_conf_int" in entry:
-                    ci_lower_override[h] = entry["cband_conf_int"][0]
-                    ci_upper_override[h] = entry["cband_conf_int"][1]
-                    has_cband = True
-                if _stored_inference_undefined(entry):
-                    dcdh_undefined[h] = np.nan
+        placebos = results.placebo_event_study or {}
+        horizons = results.event_study_effects or {}
+        effects = {h: entry["effect"] for h, entry in placebos.items()}
+        se_dict: Dict = {h: entry["se"] for h, entry in placebos.items()}
 
         # Reference period at 0
         effects[0] = 0.0
         se_dict[0] = float("nan")
 
-        # Positive horizons
-        if results.event_study_effects:
-            for h, entry in results.event_study_effects.items():
-                effects[h] = entry["effect"]
-                se_dict[h] = entry["se"]
-                if "cband_conf_int" in entry:
-                    ci_lower_override[h] = entry["cband_conf_int"][0]
-                    ci_upper_override[h] = entry["cband_conf_int"][1]
-                    has_cband = True
-                if _stored_inference_undefined(entry):
-                    dcdh_undefined[h] = np.nan
+        effects.update({h: entry["effect"] for h, entry in horizons.items()})
+        se_dict.update({h: entry["se"] for h, entry in horizons.items()})
 
         if periods is None:
             periods = sorted(effects.keys())
@@ -1101,43 +1099,16 @@ def _extract_plot_data(
             periods,
             pre_periods,
             post_periods,
-            0,  # reference_period is always 0 for dCDH
-            True,  # inferred
-            ci_lower_override if has_cband else None,
-            ci_upper_override if has_cband else None,
-            dict(dcdh_undefined) or None,
-            dict(dcdh_undefined) or None,
+            0 if reference_period is None else reference_period,
+            reference_period is None,  # inferred
+            *_stored_interval_channels({**placebos, **horizons}),
             None,
         )
 
-    # Handle CallawaySantAnnaResults (event study aggregation)
+    # Any other results object that carries an ``event_study_effects`` dict
     if hasattr(results, "event_study_effects") and results.event_study_effects is not None:
-        effects = {}
-        se = {}
-        ci_lower_override = {}
-        ci_upper_override = {}
-        has_cband = False
-
-        # Rows whose STORED inference is undefined: this route recomputes
-        # intervals from the SE, so they are handed back on the pointwise
-        # channel as NaN and the plot draws their point estimates with no
-        # interval, with or without an explicit reference period (REGISTRY
-        # Event Study Plotting).
-        undefined_lower: Dict[Any, float] = {}
-        undefined_upper: Dict[Any, float] = {}
-
-        for rel_period, effect_data in results.event_study_effects.items():
-            effects[rel_period] = effect_data["effect"]
-            se[rel_period] = effect_data["se"]
-            # Use simultaneous CIs when available
-            if "cband_conf_int" in effect_data:
-                cband_ci = effect_data["cband_conf_int"]
-                ci_lower_override[rel_period] = cband_ci[0]
-                ci_upper_override[rel_period] = cband_ci[1]
-                has_cband = True
-            if _stored_inference_undefined(effect_data):
-                undefined_lower[rel_period] = np.nan
-                undefined_upper[rel_period] = np.nan
+        effects = {p: row["effect"] for p, row in results.event_study_effects.items()}
+        se = {p: row["se"] for p, row in results.event_study_effects.items()}
 
         if periods is None:
             periods = sorted(effects.keys())
@@ -1186,10 +1157,7 @@ def _extract_plot_data(
             post_periods,
             reference_period,
             reference_inferred,
-            ci_lower_override if has_cband else None,
-            ci_upper_override if has_cband else None,
-            undefined_lower or None,
-            undefined_upper or None,
+            *_stored_interval_channels(results.event_study_effects),
             None,
         )
 
