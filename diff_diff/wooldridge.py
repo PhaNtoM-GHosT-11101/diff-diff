@@ -918,6 +918,7 @@ def _require_cells_not_aliased(
     weights: Optional[np.ndarray],
     demean_tol: float = 0.0,
     n_cov_interact: int = 0,
+    cohort_trends: bool = False,
 ) -> Optional[_RemovedColumns]:
     """Every treatment cell that was KEPT must still have one possible effect.
 
@@ -932,8 +933,10 @@ def _require_cells_not_aliased(
 
     What has to be estimable (see ``_RemovedColumns``):
 
-    - OLS (``n_cov_interact = 0``): the effect is the cell coefficient.
-    - Logit and Poisson: the counterfactual removes the cell coefficient plus the
+    - No covariate interactions (``n_cov_interact = 0``; every OLS fit): the cell
+      coefficient. In a logit or Poisson fit it separates the counterfactual index
+      from the observed one, which is always estimable.
+    - Logit and Poisson with covariates: the counterfactual removes the cell coefficient plus the
       cell's covariate interactions from the index of each observation, so that
       sum has to be estimable for every observation of the cell.
 
@@ -980,6 +983,16 @@ def _require_cells_not_aliased(
         return ties
     shown = ", ".join(f"({g}, {t})" for g, t in aliased[:8])
     more = f" (+{len(aliased) - 8} more)" if len(aliased) > 8 else ""
+    if len(raw_sizes) == n_cells and not cohort_trends:
+        raise ValueError(
+            f"{len(aliased)} requested cohort-time cell(s) are not identified: "
+            f"{shown}{more}. No comparison observations connect the periods before treatment "
+            "with these cells, so their ATT(g, t) would depend on which cohort or period "
+            "effect rank reduction removes. Each such cell needs comparison units that are "
+            "observed in its period and in a period before treatment in which its cohort is "
+            "observed (a chain of cohorts and periods can link the two). Add such "
+            "observations or drop these cohorts or periods."
+        )
     if len(raw_sizes) == n_cells:  # no covariates: the cohort trends are what is tied
         raise ValueError(
             f"cohort_trends=True: {len(aliased)} requested cohort-time cell(s) are not "
@@ -3273,6 +3286,7 @@ class WooldridgeDiD(BaseEstimator):
                 raw_sizes if raw_sizes is not None else np.ones(len(gt_keys)),
                 survey_weights,
                 demean_tol=0.0 if use_full_dummy else 1e-12,
+                cohort_trends=self.cohort_trends,
             )
 
         # 4.0 (M-080): the unclustered hc1 within-transform lane (cluster=False)
@@ -3832,16 +3846,15 @@ class WooldridgeDiD(BaseEstimator):
             emit_fit_warnings=False,  # see below
         )
         X_with_intercept = np.column_stack([np.ones(len(y)), X_full])
-        if raw_sizes is not None:
-            _require_cells_not_aliased(
-                gt_keys,
-                beta,
-                X_with_intercept,
-                1,
-                raw_sizes,
-                survey_weights,
-                n_cov_interact=n_cov_interact,
-            )
+        _require_cells_not_aliased(
+            gt_keys,
+            beta,
+            X_with_intercept,
+            1,
+            raw_sizes if raw_sizes is not None else np.ones(n_int),
+            survey_weights,
+            n_cov_interact=n_cov_interact,
+        )
         # solve_logit prepends intercept — beta[0] is intercept, beta[1:] are X_full cols
         beta_int_cols = beta[1 : n_int + 1]  # treatment interaction coefficients
 
@@ -4206,16 +4219,15 @@ class WooldridgeDiD(BaseEstimator):
             beta, mu_hat, not_converged = np.full(X_full.shape[1], np.nan), None, exc
             beta[exc.kept_cols] = 0.0
 
-        if raw_sizes is not None:
-            _require_cells_not_aliased(
-                gt_keys,
-                beta,
-                X_full,
-                1,
-                raw_sizes,
-                survey_weights,
-                n_cov_interact=n_cov_interact,
-            )
+        _require_cells_not_aliased(
+            gt_keys,
+            beta,
+            X_full,
+            1,
+            raw_sizes if raw_sizes is not None else np.ones(n_int),
+            survey_weights,
+            n_cov_interact=n_cov_interact,
+        )
 
         # Rank-deficient designs: the vcov is computed on the kept columns.
         # Preserve raw interaction coefficients BEFORE zeroing NaN so the

@@ -19,7 +19,8 @@ This module implements ETWFE via a single saturated regression that:
 positive but at most ``1e-12`` of the outcome's largest magnitude (an outcome the
 model explains exactly, or a variance that is zero by construction) is reported as
 NaN with its t-statistic, p-value and confidence interval, and a ``RuntimeWarning``
-names the affected estimates. The ATTs are kept.
+names the affected estimates. The ATTs are kept. Estimates that have no p-value anyway
+(such as ``weights="cohort_share"``) keep their standard error.
 
 **When to use WooldridgeDiD:**
 
@@ -219,11 +220,13 @@ Logit for binary outcomes
 The logit fit makes the same check for groups whose outcomes are all 0 or all 1, and for
 groups that a covariate splits into zeros and ones without error. With no events among
 never-treated units, for example, it raises ``ValueError`` and names the cells whose
-counterfactual is not identified. If the comparison units have events before treatment and none
-after, and the treated units have both outcomes before treatment (without covariates), the
-counterfactual probability is exactly zero, and the fit reports the ATT with a warning. If all
-treated units have the event before treatment, the two groups pull the counterfactual in opposite
-directions: it is not identified, and the fit raises.
+counterfactual is not identified. With two groups, two periods and no covariates, take comparison
+units that have both outcomes before treatment and no events after it. If the treated units have
+both outcomes before treatment too, the counterfactual probability is exactly zero, and the fit
+reports the ATT with a warning. If all treated units have the event before treatment, the two
+groups pull the counterfactual in opposite directions: it is not identified, and the fit raises.
+With more periods, other cells can also pull it in opposite directions, so the check looks at the
+whole design.
 
 Aggregation Methods
 -------------------

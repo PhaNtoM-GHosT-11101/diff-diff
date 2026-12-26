@@ -5,8 +5,13 @@
   depended on the solver's iteration limit (from 0.07 to 7e5 in one example). As in the Poisson
   fit, `fit()` now raises `ValueError` naming the cells whose counterfactual is not identified.
   When all are identified, it warns and reports the ATTs with standard errors that use only what
-  the data determine. An outcome that is 0 or 1 in every row raises too. Other logit
-  fits are unchanged to the last digit (#1090).
+  the data determine. The fit also raises if all outcomes with positive weight are 0, or if all are
+  1. Other logit fits are unchanged to the last digit (#1090), except those of the next entry.
+- **`WooldridgeDiD(method="logit")` and `method="poisson"` without covariates on an unbalanced panel
+  where no comparison observations connect a cell with its cohort's periods before treatment**: the
+  reported ATT was not identified and depended on which cohort or period effect was dropped as
+  collinear, with only a rank warning, or none with `rank_deficient_action="silent"`. `fit()` now
+  raises `ValueError` naming the cells, as OLS fits and fits with covariates already did.
 - **`WooldridgeDiD(cohort_trends=True)` with a covariate that has a time trend, such as age**:
   `cohort_trend_coefs` reported a slope that the data cannot determine and that changed with the
   covariate's units. It is now NaN, and a warning names the cohort. The ATTs are unchanged (#1071).
@@ -31,6 +36,6 @@
   A positive standard error of at most `1e-12` of the outcome's largest magnitude is now NaN,
   with its t-statistic, p-value and interval, and a `RuntimeWarning` names the estimates, as in
   `CallawaySantAnna`. This applies to all three methods, in `fit()` and in every `aggregate()`
-  level. The ATTs are unchanged. The bootstrap standard error is not screened. With a covariate,
+  level, to estimates that would otherwise report a p-value. The ATTs are unchanged. The bootstrap standard error is not screened. With a covariate,
   rounding can leave more than the cutoff when all treated units share one cluster; a clustered
   standard error is not reliable there in any case (#1133).

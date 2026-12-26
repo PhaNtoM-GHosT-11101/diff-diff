@@ -6271,6 +6271,45 @@ class TestLogitSeparatedOutcomes:
         assert single.att == pytest.approx(1.0) and np.isnan(single.p_value)
         assert np.all(np.isnan(ses(single)))
 
+    @pytest.mark.parametrize("action", ["warn", "silent"])
+    @pytest.mark.parametrize("separated", [True, False])
+    @pytest.mark.parametrize("method", ["logit", "poisson"])
+    def test_cell_without_a_link_to_the_periods_before_treatment(self, method, separated, action):
+        # Never-treated units are seen in periods 2 and 3, the cohort in 1 and 3. Rank
+        # reduction drops a cohort or period effect and keeps the cell: which one goes
+        # decides the ATT, whether or not any outcome is predicted exactly.
+        last = {"logit": (10, 8), "poisson": (0, 5)}[method][0 if separated else 1]
+        rows = []
+        for g, t, mean in ((0, 2, 3), (0, 3, 4), (3, 1, 6), (3, 3, last)):
+            for i in range(10):
+                y = float(i < mean) if method == "logit" else float(max(mean + (-1) ** i, 0))
+                rows.append((100 * g + i, t, g, y if mean else 0.0))
+        df = pd.DataFrame(rows, columns=["unit", "period", "g", "y"])
+        keys = dict(outcome="y", unit="unit", time="period", first_treat="g")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with pytest.raises(ValueError, match=r"not identified: \(3, 3\).*No comparison"):
+                WooldridgeDiD(method=method, rank_deficient_action=action).fit(df, **keys)
+            # Comparison units seen in period 1 as well identify the cell.
+            more = df[(df["g"] == 0) & (df["period"] == 2)].assign(period=1)
+            res = WooldridgeDiD(method=method, rank_deficient_action=action).fit(
+                pd.concat([df, more]), **keys
+            )
+        assert np.isfinite(res.att)
+
+    def test_three_periods_can_pull_the_counterfactual_in_opposite_directions(self):
+        # The 2x2 conditions for a probability of exactly 0 hold here (controls with events
+        # before treatment and none after), but the cohort effect diverges upwards.
+        rows = []
+        for g, means in ((0, (3, 0, 0)), (3, (10, 6, 7))):
+            for t, events in enumerate(means, start=1):
+                rows += [(100 * g + i, t, g, float(i < events)) for i in range(10)]
+        df = pd.DataFrame(rows, columns=["unit", "period", "g", "y"])
+        with pytest.raises(ValueError, match=r"not identified: \(3, 3\)"):
+            WooldridgeDiD(method="logit").fit(
+                df, outcome="y", unit="unit", time="period", first_treat="g"
+            )
+
     @pytest.mark.parametrize("gap", [1e-3, 1e-6, 1e-8])
     def test_covariate_splits_outcomes_within_a_short_distance(self, gap):
         """Zeros and ones separated by a very steep slope in the treated post cell only."""
