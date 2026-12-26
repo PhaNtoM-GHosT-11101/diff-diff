@@ -124,10 +124,14 @@ def plot_event_study(
     periods : list, optional
         List of periods to plot. If None, uses all periods from results.
     reference_period : any, optional
-        The reference period to highlight. When explicitly provided, effects
-        are normalized (ref effect subtracted) and ref SE is set to NaN.
-        When None and auto-inferred from results, only hollow marker styling
-        is applied (no normalization). If None, tries to infer from results.
+        The reference period to highlight. When explicitly provided, its effect
+        is subtracted from all effects and it is drawn without an interval.
+        Naming the period that the fit used as its reference shifts nothing
+        and keeps the intervals. Naming a period with an estimated effect
+        (a positive standard error) draws no intervals and gives a
+        ``UserWarning``: the interval of a difference needs the covariance of
+        the two estimates. If None, it is inferred from results where
+        possible and only marked (hollow marker, no normalization).
         ChainedDiD containers preserve their fitted structural references:
         selecting an existing reference retains stored intervals; selecting
         another period raises rather than reconstructing inference.
@@ -137,9 +141,8 @@ def plot_event_study(
         List of post-treatment periods. Used for shading.
     alpha : float, default=0.05
         Significance level for confidence intervals computed from the SE
-        (dict inputs, DataFrame rows without a band or with
-        ``use_cband=False``, and any input with an explicit
-        ``reference_period`` that normalizes the effects). The intervals
+        (dict inputs, and DataFrame rows without a band or with
+        ``use_cband=False``). The intervals
         stored in an ``EventStudyResults`` container or a results object are
         drawn as they are, at the level of the fit - bootstrap/t-based
         intervals cannot be re-leveled from the SE - and a ``UserWarning``
@@ -335,40 +338,48 @@ def plot_event_study(
     # Compute confidence intervals
     critical_value = scipy_stats.norm.ppf(1 - alpha / 2)
 
-    # Normalize effects to reference period ONLY if explicitly specified by user
-    # Auto-inferred reference periods (from CallawaySantAnna) just get hollow marker styling,
-    # NO normalization. This prevents unintended normalization when the reference period
-    # isn't a true identifying constraint (e.g., CallawaySantAnna with base_period="varying").
+    # Normalize to the reference period ONLY if the user named it. An inferred reference just
+    # gets the hollow marker, because it may not be an identifying constraint (e.g.
+    # CallawaySantAnna with base_period="varying"). REGISTRY "Event Study Plotting".
     if reference_period is not None and reference_period in effects and reference_period_explicit:
         ref_effect = effects[reference_period]
+        ref_se = se.get(reference_period, np.nan)
+        # A constraint has no sampling error: no SE, or 0. An estimate of a fit whose SE was
+        # withheld is still an estimate, unless it is exactly 0 like every reference row.
+        constraint = not (np.isfinite(ref_se) and ref_se > 0) and (
+            results is None or isinstance(results, pd.DataFrame) or ref_effect == 0
+        )
         if np.isfinite(ref_effect):
             effects = {p: e - ref_effect for p, e in effects.items()}
-            # Set reference SE to NaN (it's now a constraint, not an estimate)
-            # This follows fixest convention where the omitted category has no SE/CI
-            # Rows with undefined STORED inference get a NaN SE too: the
-            # overrides are discarded just below and the intervals recomputed
-            # from the SE, which must not revive inference the producer
-            # disabled (their normalized point estimates still plot).
-            se = {
-                p: (np.nan if (p == reference_period or p in undefined_inference) else s)
-                for p, s in se.items()
-            }
-            # REGISTRY (Event Study Plotting): after explicit normalization,
-            # CIs are RECOMPUTED from the normalized effects and original
-            # SEs, and the reference CI becomes (NaN, NaN). Any simultaneous
-            # bands were computed around the UN-normalized effects - keeping
-            # them would draw intervals centered on stale estimates (and a
-            # finite interval on the constraint row) - so discard them and
-            # fall through to the pointwise recomputation below.
-            ci_lower_override = None
-            ci_upper_override = None
+            se = {**se, reference_period: np.nan}
+            if not constraint:
+                # Var(b_p - b_ref) needs their covariance, which no input carries. The SEs of
+                # b_p alone can give intervals that are far too narrow, so none are drawn.
+                se = {p: np.nan for p in se}
+                ci_lower_override = None
+                ci_upper_override = None
+                warnings.warn(
+                    f"plot_event_study(reference_period={reference_period}): the effect of "
+                    "this period is itself an estimate. The effects are shown relative to it "
+                    "without confidence intervals, because the interval of a difference needs "
+                    "the covariance of the two estimates. For intervals, omit "
+                    "reference_period, or refit with this period as the reference if the "
+                    "estimator allows it.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            elif ref_effect != 0:
+                # Stored bands are centred on the effects before the shift.
+                ci_lower_override = None
+                ci_upper_override = None
+            elif ci_lower_override is not None and ci_upper_override is not None:
+                ci_lower_override = {**ci_lower_override, reference_period: np.nan}
+                ci_upper_override = {**ci_upper_override, reference_period: np.nan}
 
     # Stored intervals are at the FIT's level - bootstrap-percentile /
     # survey-t / Bell-McCaffrey intervals cannot be reconstructed from the SE
     # at another level - so ``alpha`` does not apply to them. Warn instead of
-    # silently relabeling coverage. (The explicit-normalization path above
-    # discards the overrides and recomputes at the requested ``alpha``, so it
-    # never reaches here with overrides active. A DataFrame carries no level.)
+    # silently relabeling coverage. (A DataFrame carries no level.)
     if ci_lower_override is not None and not isinstance(results, pd.DataFrame):
         from diff_diff.results_base import _coverage_pct
 
@@ -894,9 +905,6 @@ def _extract_plot_data(
         #   stored pointwise interval (use_cband=True selection);
         # - pointwise channel: the stored intervals verbatim
         #   (use_cband=False selection).
-        # (Explicit reference_period= normalization still discards the
-        # selected overrides in the renderer and recomputes around the
-        # normalized effects, per the REGISTRY plotting contract.)
         band_lo: Dict[Any, float] = {}
         band_hi: Dict[Any, float] = {}
         pw_lo: Dict[Any, float] = {}

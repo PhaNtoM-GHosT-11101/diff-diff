@@ -14,6 +14,7 @@ from diff_diff import (
     TwoWayFixedEffects,
     plot_event_study,
 )
+from diff_diff.results_base import build_event_study_surface
 
 
 def generate_multi_period_data(n_obs: int = 200, seed: int = 42) -> pd.DataFrame:
@@ -428,11 +429,10 @@ class TestPlotEventStudy:
         plt.close()
 
     def test_plot_event_study_reference_period_normalization(self):
-        """Test that reference_period normalizes effects and sets reference SE to NaN.
+        """A reference without sampling error is subtracted and the other intervals stay.
 
-        When reference_period is specified:
         1. The effect at that period is subtracted from all effects (ref period = 0)
-        2. The SE at the reference period is set to NaN (it's a constraint, not an estimate)
+        2. The reference is drawn without an interval (it's a constraint, not an estimate)
         3. Other periods retain their original SEs and have error bars
 
         This follows the fixest (R) convention where the omitted/reference category
@@ -446,7 +446,7 @@ class TestPlotEventStudy:
             {
                 "period": [-2, -1, 0, 1, 2],
                 "effect": [0.1, 0.2, 0.3, 0.5, 0.6],  # ref at 0 has effect 0.3
-                "se": [0.1, 0.1, 0.1, 0.1, 0.1],
+                "se": [0.1, 0.1, 0.0, 0.1, 0.1],
             }
         )
 
@@ -936,7 +936,7 @@ class TestPlotEventStudyUndefinedStoredInference:
             assert len(drawn) <= 1
             plt.close()
 
-    @pytest.mark.parametrize("kwargs", [{}, {"use_cband": False}, {"reference_period": 0}])
+    @pytest.mark.parametrize("kwargs", [{}, {"use_cband": False}, {"reference_period": -1}])
     def test_plotly_draws_no_band(self, kwargs):
         pytest.importorskip("plotly")
 
@@ -1197,23 +1197,6 @@ class TestPlotEventStudyStoredIntervals:
             assert drawn[x1] == pytest.approx(surface[1]["conf_int"])
         plt.close("all")
 
-    def test_explicit_reference_still_computes_from_the_se_at_alpha(self):
-        pytest.importorskip("matplotlib")
-        import matplotlib.pyplot as plt
-
-        results = _staggered_fit("SunAbraham", **_BOOT)
-        surface = results.event_study_effects
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            ax = plot_event_study(results, reference_period=0, alpha=0.1, show=False)
-        drawn = _plotted_intervals(ax)
-        x0, x1 = (float(sorted(surface).index(h)) for h in (0, 1))
-        assert x0 not in drawn
-        center = surface[1]["effect"] - surface[0]["effect"]
-        half = 1.6448536269514722 * surface[1]["se"]
-        assert drawn[x1] == pytest.approx((center - half, center + half))
-        plt.close()
-
     def test_wooldridge_method_draws_the_stored_intervals(self):
         pytest.importorskip("matplotlib")
         import matplotlib.pyplot as plt
@@ -1374,8 +1357,7 @@ class TestPlotEventStudyWooldridge:
 
     @pytest.mark.parametrize("use_cband", [True, False])
     def test_cohort_share_stays_undefined_under_explicit_reference(self, use_cband):
-        """Explicit reference_period= discards the stored intervals and recomputes
-        from the SE; that recomputation must not revive the inference the
+        """An explicit reference_period= does not revive the inference that the
         cohort-share aggregation disabled (finite SE, NaN t/p/CI)."""
         pytest.importorskip("matplotlib")
         import matplotlib.pyplot as plt
@@ -1407,41 +1389,8 @@ class TestPlotEventStudyWooldridge:
             assert not [t for t in fig.data if getattr(t, "fill", None) == "toself"]
         # positive control: the same call on defined (cell-weighted) inference bands
         res.aggregate("event_study")
-        fig = plot_event_study(
-            res, backend="plotly", reference_period=0, use_cband=use_cband, show=False
-        )
+        fig = plot_event_study(res, backend="plotly", use_cband=use_cband, show=False)
         assert [t for t in fig.data if getattr(t, "fill", None) == "toself"]
-
-    @pytest.mark.parametrize("use_cband", [True, False])
-    def test_cell_weighted_explicit_reference_keeps_intervals(self, use_cband):
-        """The undefined-inference mask is row-level: a cell-weighted surface
-        (defined inference) still gets recomputed intervals on every
-        non-reference row after explicit normalization."""
-        pytest.importorskip("matplotlib")
-        import matplotlib.pyplot as plt
-        from scipy import stats
-
-        res = self._fit()
-        res.aggregate("event_study")
-        frame = res.to_dataframe(level="event_study")
-        ref = frame["event_time"].tolist().index(0)
-
-        ax = plot_event_study(res, reference_period=0, use_cband=use_cband, show=False)
-        intervals = _plotted_intervals(ax)
-        assert sorted(intervals) == [float(i) for i in range(len(frame)) if i != ref]
-        z = stats.norm.ppf(0.975)
-        shifted = frame["att"] - frame["att"].iloc[ref]
-        for x, (lo, hi) in intervals.items():
-            i = int(x)
-            np.testing.assert_allclose(
-                [lo, hi],
-                [
-                    shifted.iloc[i] - z * frame["se"].iloc[i],
-                    shifted.iloc[i] + z * frame["se"].iloc[i],
-                ],
-                rtol=1e-10,
-            )
-        plt.close()
 
 
 def _idiom_fit(name):
@@ -1533,22 +1482,109 @@ _IDIOM_PRODUCERS = [
 ]
 
 
-@pytest.mark.parametrize("reference", [None, 0, 1])
-def test_dcdh_results_object_and_table_agree_on_the_reference_period(reference):
-    plt = pytest.importorskip("matplotlib.pyplot")
-    results = _idiom_fit("ChaisemartinDHaultfoeuille")
-    drawn = []
-    for source in (results, results.aggregate("event_study")):
-        ax = plot_event_study(source, reference_period=reference, show=False)
-        bars = [s for c in ax.collections if hasattr(c, "get_segments") for s in c.get_segments()]
-        drawn.append((_plotted_points(ax), np.sort(np.array(bars)[:, :, 1], axis=None)))
-        plt.close()
-    np.testing.assert_allclose(drawn[0][0], drawn[1][0], atol=1e-12)
-    np.testing.assert_allclose(drawn[0][1], drawn[1][1], atol=1e-12)
-    # Horizon 0 is the reference of the fit; it moves when another one is chosen.
-    shift = results.event_study_effects[1]["effect"] if reference == 1 else 0.0
-    horizons = sorted({0, *results.event_study_effects, *(results.placebo_event_study or {})})
-    assert drawn[0][0][horizons.index(0)][1] == pytest.approx(-shift, abs=1e-12)
+def _drawn(source, **kwargs):
+    """Points, intervals and warnings of one plot."""
+    import matplotlib.pyplot as plt
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        ax = plot_event_study(source, show=False, **kwargs)
+    drawn = _plotted_points(ax), _plotted_intervals(ax), [str(w.message) for w in caught]
+    plt.close()
+    return drawn
+
+
+class TestExplicitReference:
+    """REGISTRY "Event Study Plotting": subtracting an estimate needs its covariance."""
+
+    @pytest.fixture(autouse=True)
+    def _needs_matplotlib(self):
+        pytest.importorskip("matplotlib")
+
+    @pytest.mark.parametrize("reference", [None, 0, 1])
+    def test_dcdh_results_object_and_table_agree(self, reference):
+        results = _idiom_fit("ChaisemartinDHaultfoeuille")
+        points, intervals, messages = _drawn(results, reference_period=reference)
+        table = _drawn(results.aggregate("event_study"), reference_period=reference)
+        np.testing.assert_allclose(points, table[0], atol=1e-12)
+        assert intervals == table[1] and messages == table[2]
+        # Horizon 0 is the reference of the fit; it moves when another one is chosen.
+        shift = results.event_study_effects[1]["effect"] if reference == 1 else 0.0
+        horizons = sorted({0, *results.event_study_effects, *(results.placebo_event_study or {})})
+        assert points[horizons.index(0)][1] == pytest.approx(-shift, abs=1e-12)
+        assert bool(intervals) == (reference != 1)
+        assert [m for m in messages if "itself an estimate" in m] == messages
+        assert len(messages) == (reference == 1)
+
+    @pytest.mark.parametrize("name", ["SunAbraham", "StackedDiD", "LWDiD"])
+    def test_the_reference_of_the_fit_keeps_the_stored_intervals(self, name):
+        # At a plot alpha that differs from the fit's: the object and its table once chose
+        # different levels, because only the table has a row for the omitted reference.
+        results = _staggered_fit(name)
+        for source in (results, build_event_study_surface(results)):
+            plain, named = (_drawn(source, reference_period=ref, alpha=0.1) for ref in (None, -1))
+            assert named[0] == plain[0]
+            estimates = {x: ci for x, ci in plain[1].items() if ci != (0.0, 0.0)}
+            assert named[1] == estimates and estimates
+            assert named[2] == plain[2] and "fit's alpha=0.05" in named[2][0]
+
+    @pytest.mark.parametrize("name,params", _DIRECT_FITS)
+    @pytest.mark.parametrize("use_cband", [True, False])
+    def test_an_estimated_reference_draws_no_intervals(self, name, params, use_cband):
+        results = _staggered_fit(name, **params)
+        for source in (results, build_event_study_surface(results)):
+            before = _drawn(source)[0]
+            points, intervals, messages = _drawn(source, reference_period=1, use_cband=use_cband)
+            effect = results.event_study_effects[1]["effect"]
+            np.testing.assert_allclose(
+                [p[1] for p in points], [p[1] - effect for p in before], atol=1e-12
+            )
+            assert intervals == {}
+            assert len(messages) == 1 and "itself an estimate" in messages[0]
+
+    @pytest.mark.parametrize("ref_se", [0.1, 0.0, np.nan])
+    @pytest.mark.parametrize("frame", [True, False])
+    def test_numbers(self, frame, ref_se):
+        effects, se = {-1: 0.3, 0: 0.5, 1: 0.6}, {-1: ref_se, 0: 0.1, 1: 0.2}
+        kwargs = dict(effects=effects, se=se)
+        if frame:
+            kwargs = dict(
+                source=pd.DataFrame(
+                    {"period": list(effects), "effect": effects.values(), "se": se.values()}
+                )
+            )
+        points, intervals, messages = _drawn(
+            kwargs.pop("source", None), reference_period=-1, **kwargs
+        )
+        assert [p[1] for p in points] == pytest.approx([0.0, 0.2, 0.3])
+        if ref_se == 0.1:
+            assert intervals == {} and "itself an estimate" in messages[0]
+        else:
+            z = 1.959963984540054
+            assert messages == [] and sorted(intervals) == [1.0, 2.0]
+            assert intervals[1.0] == pytest.approx((0.2 - z * 0.1, 0.2 + z * 0.1))
+            assert intervals[2.0] == pytest.approx((0.3 - z * 0.2, 0.3 + z * 0.2))
+
+    def test_bands_of_a_frame_are_kept_only_without_a_shift(self):
+        frame = pd.DataFrame({"period": [-1, 0], "effect": [0.0, 0.5], "se": [np.nan, 0.1]}).assign(
+            cband_lower=[np.nan, -1.0], cband_upper=[np.nan, 2.0]
+        )
+        assert _drawn(frame, reference_period=-1)[1] == {1.0: (-1.0, 2.0)}
+        shifted = frame.assign(effect=[0.2, 0.7])
+        assert _drawn(shifted, reference_period=-1)[1][1.0] == pytest.approx(
+            (0.304, 0.696), abs=1e-4
+        )
+
+    def test_plotly(self):
+        pytest.importorskip("plotly")
+        results = _staggered_fit("SunAbraham")
+        for reference, filled in ((-1, True), (1, False)):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                fig = plot_event_study(
+                    results, reference_period=reference, backend="plotly", show=False
+                )
+            assert any(getattr(t, "fill", None) == "toself" for t in fig.data) == filled
 
 
 class TestEventStudyIdiomContract:

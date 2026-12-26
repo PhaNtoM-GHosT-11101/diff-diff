@@ -8107,11 +8107,15 @@ fit default = M = middle of the first gap between interval ends above
 
 Normalization only occurs when `reference_period` is **explicitly specified** by the user:
 
-- **Explicit `reference_period=X`**: Normalizes effects (subtracts ref effect), sets ref SE to NaN
-  - Point estimates: `effect_normalized = effect - effect_ref`
-  - Reference period SE → NaN (it's now a constraint, not an estimate)
-  - Other periods' SEs unchanged (uncertainty relative to the constraint)
-  - CIs recomputed from normalized effects and original SEs
+- **Explicit `reference_period=X`**: Normalizes effects, `effect_normalized = effect - effect_ref`,
+  and draws the reference without an interval. The other intervals depend on what X is:
+  - X is a constraint (the reference of the fit, whose effect is 0 by definition; in user-supplied
+    numbers, a period without a standard error or with 0): the standard errors are already relative
+    to it. The stored intervals are kept, or for user-supplied numbers computed from the SEs.
+  - X has an estimated effect: no intervals are drawn, and a `UserWarning` says so. The variance of
+    `effect_p - effect_X` is `V_pp + V_XX - 2 V_pX`, and the inputs do not carry `V_pX`. Until 4.3
+    the plot used `V_pp` alone. In 200 simulated `ImputationDiD` fits with a noisy reference period
+    and a true difference of 0, its 95% interval covered 0 in 18%.
 
 - **Auto-inferred reference** (from CallawaySantAnna results): Hollow marker styling only, no normalization
   - Original effects are plotted unchanged
@@ -8126,11 +8130,11 @@ The explicit-only normalization follows the `fixest` (R) convention where the om
 category is an identifying constraint with no associated uncertainty. Auto-inferred references
 follow the `did` (R) package convention which does not normalize and reports full inference.
 
-**Rationale**: When normalizing to a reference period, we're treating that period as an
-identifying constraint (effect ≡ 0 by definition). The variance of a constant is zero,
-but since it's a constraint rather than an estimated quantity, we report NaN rather than 0.
-Auto-inferred references may not represent true identifying constraints, so normalization
-should be a deliberate user choice.
+**Rationale**: The reference of a fit is an identifying constraint (effect ≡ 0 by definition).
+The variance of a constant is zero, but since it's a constraint rather than an estimated
+quantity, we report NaN rather than 0. An estimated period does not become a constraint when it
+is subtracted: that needs a fit with this reference. Auto-inferred references may not represent
+true identifying constraints, so normalization should be a deliberate user choice.
 
 **Edge Cases:**
 - If `reference_period` not in data: No normalization applied
@@ -8155,8 +8159,7 @@ should be a deliberate user choice.
   inference withheld by the producer, such as a survey design with zero degrees of freedom:
   no interval is computed for it, with or without an explicit `reference_period=`. Only
   these intervals are computed from the SE at `alpha`: `effects=`/`se=` and DataFrame input
-  without a band, a row of a hand-built surface that stores no `conf_int`, and the replot
-  around an explicit `reference_period=` (above). The auto-inferred reference row keeps its
+  without a band, and a row of a hand-built surface that stores no `conf_int`. The auto-inferred reference row keeps its
   zero-width constraint bar. On the matplotlib backend a row without an interval is a point
   with no error bar. On the plotly backend the band stops at such a row (Note on gaps
   below). Until 4.3 a results object was drawn with `effect +/- z*SE` at the plot's `alpha`,
@@ -8167,23 +8170,16 @@ should be a deliberate user choice.
   intervals are drawn as-is (the stored-alpha mismatch warning applies), and the NaN
   intervals of a `weights="cohort_share"` aggregation draw no error bars - nothing is
   recomputed from the conditional-on-shares SE. A Wooldridge event-study surface has no
-  reference row, so no marker is hollowed. The no-recomputation guarantee also holds under
-  an explicit `reference_period=` (which discards the stored-interval overrides and
-  recomputes pointwise from the SE): on every container-route input, a row whose STORED
-  pointwise interval is NaN gets a NaN SE before that recomputation, so its normalized point
-  estimate plots with no interval. Inference a producer disabled (cohort-share weights, an
-  undefined design df) is never revived by normalizing. The method
-  `WooldridgeDiDResults.plot_event_study()` takes the same route. A fit on which `aggregate('event_study')` has
-  not been called raises the surface builder's `ValueError` (previously the raw result
+  reference row, so no marker is hollowed, and an explicit `reference_period=` always names
+  an estimated effect (no intervals, see above). The method
+  `WooldridgeDiDResults.plot_event_study()` takes the same route. A fit on which
+  `aggregate('event_study')` has not been called raises the surface builder's `ValueError` (previously the raw result
   raised `KeyError: 'effect'`, because its native dict is keyed `att`).
 - **Note (zero-SE pointwise gate, `plot_group_effects` twin):** the pointwise
   `effect +/- z*SE` reconstruction NaN-gates zero/negative-SE rows on every path that
   reaches it - a zero-SE row has all-NaN stored inference (`safe_inference`), and a finite
   zero-width interval would present defined inference for it (the prohibited partial-NaN
-  pattern). This includes the `EventStudyResults` container route after an explicit
-  `reference_period=` (which discards the stored-interval overrides): a zero-SE
-  non-reference container row previously drew a spurious `(0, 0)` bar there and now draws
-  none. The one retention: on the raw `event_study_effects` dict route, an auto-inferred
+  pattern). The one retention: on the raw `event_study_effects` dict route, an auto-inferred
   reference row (`effect` exactly 0, `se` 0) keeps its degenerate constraint bar per the
   "retained for auto-inferred" rule above (the reference is resolved from the
   `reference_period` attribute or the row's `is_reference` key - 4.0, [M-093] item 8a - never
