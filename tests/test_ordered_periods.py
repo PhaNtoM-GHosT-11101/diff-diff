@@ -262,6 +262,8 @@ def test_dcdh_with_an_unused_group_category(panel):
 def test_dcdh_reports_the_month_names_in_order(panel):
     res = _run(_dcdh(L_max=2), panel, "month")[0]
     assert list(res.time_periods) == MONTHS
+    table = res.to_dataframe(level="per_period")["period"].tolist()
+    assert len(table) > 1 and table == [m for m in MONTHS if m in table]
 
 
 @pytest.mark.parametrize("ordered", [True, False])
@@ -333,3 +335,76 @@ def test_summarize_did_data_labels_pre_and_post_in_order(panel):
     )
     pd.testing.assert_frame_equal(got.reset_index(drop=True), expected.reset_index(drop=True))
     assert list(got.index) == list(expected.index)
+
+
+TREND_CHECKS = [
+    lambda df, **kw: utils.check_parallel_trends_robust(df, "y", "when", "treated", seed=1, **kw),
+    lambda df, **kw: utils.equivalence_test_trends(df, "y", "when", "treated", **kw),
+]
+
+
+@pytest.mark.parametrize("ordered", [True, False])
+@pytest.mark.parametrize("check", TREND_CHECKS, ids=["robust", "equivalence"])
+def test_trend_checks_without_units_compare_equal_spans(check, ordered):
+    """The treated group is seen every second period; both groups follow the same path."""
+    df = pd.DataFrame(
+        [(g, u, t) for g in (0, 1) for u in range(3) for t in range(8)],
+        columns=["treated", "u", "t"],
+    )
+    df["y"] = 1.0 * df["t"] + 0.1 * df["t"] ** 2 + df["u"]
+    months = pd.Categorical([MONTHS[t] for t in df["t"]], categories=MONTHS, ordered=True)
+    df["when"] = months if ordered else df["t"]
+    periods = MONTHS if ordered else list(range(8))
+    gaps = df[(df["treated"] == 0) | (df["t"] % 2 == 0)]
+    with pytest.warns(UserWarning, match="4 of 8 periods have outcomes for only one group"):
+        res = check(gaps, pre_periods=periods)
+    assert res["mean_difference"] == pytest.approx(0, abs=1e-12)
+    # two shared periods give one change: no verdict
+    few = df[(df["treated"] == 0) | df["t"].isin([0, 2])]
+    with pytest.warns(UserWarning, match="6 of 8 periods"):
+        res = check(few, pre_periods=periods)
+    assert "Insufficient data" in res["error"] and np.isnan(res["mean_difference"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        check(df, pre_periods=periods)
+
+
+UNDATED = {
+    **{k: CALLS[k] for k in ("SDID", "TROP local", "TROP global", "SyntheticControl")},
+    "placebo timing": lambda df, time, label: dd.placebo_timing_test(
+        df, outcome="y", treatment="treated", time=time, fake_treatment_period=label(1, 2)[0]
+    ),
+    "placebo group": lambda df, time, label: dd.placebo_group_test(
+        df, outcome="y", time=time, unit="unit", fake_treated_units=[17, 18, 19]
+    ),
+    "balance inner": lambda df, time, label: dd.balance_panel(df, "unit", time),
+    "balance outer": lambda df, time, label: dd.balance_panel(df, "unit", time, method="outer"),
+    "balance fill": lambda df, time, label: dd.balance_panel(df, "unit", time, method="fill"),
+    "check_parallel_trends": lambda df, time, label: utils.check_parallel_trends(
+        df, "y", time, "treated"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", UNDATED)
+def test_a_row_without_a_month_is_refused(panel, name):
+    extra = panel[(panel["unit"] == 30) & (panel["t"] == 0)].copy()
+    extra["month"] = np.nan
+    df = pd.concat([panel, extra], ignore_index=True)
+    df["month"] = df["month"].astype(panel["month"].dtype)
+    with pytest.raises(ValueError, match="olumn 'month' (has 1|contains) missing"):
+        UNDATED[name](df, "month", lambda a, b: MONTHS[a:b])
+
+
+def test_profile_panel_with_categorical_units():
+    """One unit adopts in the fourth of six months, one never."""
+    df = pd.DataFrame([(u, t) for u in ("a", "b") for t in range(6)], columns=["unit", "t"])
+    df["d"] = ((df["unit"] == "a") & (df["t"] >= 3)).astype(int)
+    df["y"] = np.arange(12.0)
+    df["unit"] = pd.Categorical(df["unit"])
+    names = [MONTHS[t] for t in df["t"]]
+    df["month"] = pd.Categorical(names, categories=MONTHS, ordered=True)
+    for time, start in (("month", MONTHS[3]), ("t", 3)):
+        res = dd.profile_panel(df, unit="unit", time=time, treatment="d", outcome="y")
+        assert res.cohort_sizes == {start: 1}
+        assert (res.min_pre_periods, res.min_post_periods) == (3, 3)

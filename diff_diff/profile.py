@@ -615,7 +615,9 @@ def _classify_treatment(
             None,
         )
 
-    first_treat = sorted_df[sorted_df[treatment] == 1].groupby(unit, sort=False)[time].min()
+    first_treat = (
+        sorted_df[sorted_df[treatment] == 1].groupby(unit, sort=False, observed=True)[time].min()
+    )
     cohort_counts = first_treat.value_counts().sort_index()
     cohort_sizes: Dict[Any, int] = {k: int(v) for k, v in cohort_counts.items()}
     first_tp = min(cohort_sizes) if cohort_sizes else None
@@ -653,7 +655,7 @@ def _compute_pre_post(
     support = df[[unit, time]].drop_duplicates()
     sorted_df = df.sort_values([unit, time])
     first_treat_per_unit = (
-        sorted_df[sorted_df[treatment] == 1].groupby(unit, sort=False)[time].min()
+        sorted_df[sorted_df[treatment] == 1].groupby(unit, sort=False, observed=True)[time].min()
     )
     if first_treat_per_unit.empty:
         return None, None

@@ -2070,6 +2070,22 @@ def _compute_outcome_changes(
         treated_means = treated_data.groupby(time, observed=True)[outcome].mean()
         control_means = control_data.groupby(time, observed=True)[outcome].mean()
 
+        # Only the periods both groups have: otherwise a two-period change of one group
+        # is compared with a one-period change of the other.
+        treated_means, control_means = treated_means.dropna(), control_means.dropna()
+        shared = treated_means.index.intersection(control_means.index)
+        n_periods = len(treated_means.index.union(control_means.index))
+        if len(shared) < n_periods:
+            warnings.warn(
+                f"{caller_label}: {n_periods - len(shared)} of {n_periods} periods have "
+                "outcomes for only one group and are left out; changes are taken between "
+                "the periods that both groups have.",
+                UserWarning,
+                stacklevel=3,
+            )
+            treated_means = treated_means[treated_means.index.isin(shared)]
+            control_means = control_means[control_means.index.isin(shared)]
+
         # Compute changes between consecutive periods
         treated_changes = np.diff(treated_means.values)
         control_changes = np.diff(control_means.values)
@@ -3807,9 +3823,17 @@ def sorted_periods(column: pd.Series) -> List[Any]:
     """The distinct labels of a time column in calendar order.
 
     An ordered categorical (``Jan < Feb < Mar``) states the order itself; categories without
-    rows are left out. Any other column is sorted by value, so names sort alphabetically.
+    rows are left out, and missing labels are refused: rows without a period would
+    otherwise drop out unnoticed. Any other column is sorted by value, so names sort
+    alphabetically.
     """
     if is_ordered_categorical(column):
+        n_missing = int(column.isna().sum())
+        if n_missing:
+            raise ValueError(
+                f"time column '{column.name}' has {n_missing} missing value(s). "
+                "Drop or fill these rows first."
+            )
         return list(column.cat.remove_unused_categories().cat.categories)
     return sorted(column.unique())
 
