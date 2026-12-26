@@ -141,10 +141,10 @@ def plot_event_study(
         The reference period to highlight. When explicitly provided, its effect
         is subtracted from all effects and it is drawn without an interval.
         Naming the period that the fit used as its reference shifts nothing
-        and keeps the intervals. Naming a period with an estimated effect
-        (a positive standard error) draws no intervals and gives a
-        ``UserWarning``: the interval of a difference needs the covariance of
-        the two estimates. If None, it is inferred from results where
+        and keeps the intervals. Naming any other period of a fit, or in
+        user-supplied numbers one with a positive standard error, draws no
+        intervals and gives a ``UserWarning``: its effect is an estimate, and
+        the interval of a difference needs the covariance of the two. If None, it is inferred from results where
         possible and only marked (hollow marker, no normalization).
         ChainedDiD containers preserve their fitted structural references:
         selecting an existing reference retains stored intervals; selecting

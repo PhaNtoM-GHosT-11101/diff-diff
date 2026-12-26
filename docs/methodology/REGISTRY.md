@@ -8115,8 +8115,8 @@ Normalization only occurs when `reference_period` is **explicitly specified** by
     fit); without them, intervals are computed from the SEs. An estimate of a fit that happens to be
     0, or whose standard error was withheld, is not a constraint.
   - X has an estimated effect: no intervals are drawn, and a `UserWarning` says so. The variance of
-    `effect_p - effect_X` is `V_pp + V_XX - 2 V_pX`, and the plot does not compute it (some
-    tables carry the covariances, the other inputs do not). Until 4.3
+    `effect_p - effect_X` is `V_pp + V_XX - 2 V_pX`, and the plot does not compute
+    intervals from it, also when the fit or table stores the joint covariance. Until 4.3
     the plot used `V_pp` alone. In 200 simulated `ImputationDiD` fits with a noisy reference period
     and a true difference of 0, its 95% interval covered 0 in 18%.
 
