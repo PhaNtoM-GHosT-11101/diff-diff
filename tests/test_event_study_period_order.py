@@ -303,6 +303,7 @@ def test_honest_did_reads_months_as_months(panel, form):
         ["2023-11", "2023-12", "2024-01-01", "2024-02-01", "2024-03", "2024-04"],
         ["2024-01", "2024-01-02", "2024-01-03", "2024-01-05", "2024-01-06", "2024-01-07"],
         ["202310", "202311", "202312", "2024-02", "2024-03", "2024-04"],
+        ["20223", "20224", "2023Q2", "2023Q3", "2023Q4", "2024Q1"],
         ["2023", "2023-02", "2023-03", "2023-04", "2023-05", "2023-06"],
         ["2023-Q1", "2023-Q2", "2023-Q3", "2023-Q4", "2024", "2024-Q2"],
         ["2022-Q3", "2022-Q4", "2023Q1", "2023Q2", "2023Q3", "2023Q4"],
@@ -314,6 +315,21 @@ def test_honest_did_refuses_mixed_date_formats(panel, labels, method):
         warnings.simplefilter("ignore")
         with pytest.raises(ValueError, match=f"different date formats: {', '.join(labels)}"):
             HonestDiD(method=method, M=0.5).fit(surface)
+
+
+@pytest.mark.parametrize("kind", [int, str])
+@pytest.mark.parametrize(
+    "codes",
+    [
+        [202301, 202351, 202401, 202451, 202501, 202551],  # steps of 50 and 2 weeks
+        [20240103, 20240210, 20240317, 20240424, 20240531],  # 38, 36, 38 and 37 days
+    ],
+)
+def test_long_steps_compares_codes_as_dates(codes, kind):
+    """The codes themselves are evenly spaced numbers."""
+    from diff_diff.honest_did import _long_steps
+
+    assert _long_steps([kind(c) for c in codes])
 
 
 def test_long_steps_beyond_the_nanosecond_range():

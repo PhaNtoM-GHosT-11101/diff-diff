@@ -667,7 +667,7 @@ def _iso_positions(labels: List[str]) -> Iterator[List[int]]:
     elif all(re.fullmatch(r"\d{4}-\d\d-\d\d", t) for t in labels):
         with contextlib.suppress(ValueError):
             yield from _elapsed_positions([datetime.datetime.fromisoformat(t) for t in labels])
-    elif all(re.fullmatch(r"\d{4}(-?\d\d(-?\d\d)?|-?Q[1-4])?", t) for t in labels):
+    elif all(re.fullmatch(r"\d{4}(-?\d\d(-?\d\d)?|(-?Q)?[1-4])?", t) for t in labels):
         raise ValueError(
             "HonestDiD needs evenly spaced periods, and cannot compare the steps between "
             f"period labels in different date formats: {', '.join(labels[:8])}. Use one format "
@@ -711,8 +711,8 @@ def _elapsed_positions(labels: List[Any]) -> Iterator[List[int]]:
 def _period_positions(labels: List[Any]) -> Iterator[List[Any]]:
     """The ways to read ordered calendar labels as period numbers, nothing if there is none.
 
-    The last one is the most specific: 202312 and 202401 are 89 apart as numbers, one month
-    apart as year-month codes.
+    Whole numbers that read as calendar codes are not compared as numbers: 202312 and 202401
+    are one month apart, not 89.
     """
     if all(isinstance(t, pd.Period) for t in labels):
         yield [t.ordinal for t in labels]
@@ -732,8 +732,7 @@ def _period_positions(labels: List[Any]) -> Iterator[List[Any]]:
         yield [float(t) for t in labels]
         return
     codes = [int(t) for t in labels]
-    yield codes
-    yield from _code_positions(codes)
+    yield from list(_code_positions(codes)) or [codes]
 
 
 def _long_steps(labels: List[Any]) -> List[Tuple[Any, Any]]:
