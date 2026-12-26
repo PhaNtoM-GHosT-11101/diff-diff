@@ -1565,15 +1565,63 @@ class TestExplicitReference:
             assert intervals[1.0] == pytest.approx((0.2 - z * 0.1, 0.2 + z * 0.1))
             assert intervals[2.0] == pytest.approx((0.3 - z * 0.2, 0.3 + z * 0.2))
 
-    def test_bands_of_a_frame_are_kept_only_without_a_shift(self):
-        frame = pd.DataFrame({"period": [-1, 0], "effect": [0.0, 0.5], "se": [np.nan, 0.1]}).assign(
-            cband_lower=[np.nan, -1.0], cband_upper=[np.nan, 2.0]
-        )
-        assert _drawn(frame, reference_period=-1)[1] == {1.0: (-1.0, 2.0)}
-        shifted = frame.assign(effect=[0.2, 0.7])
-        assert _drawn(shifted, reference_period=-1)[1][1.0] == pytest.approx(
-            (0.304, 0.696), abs=1e-4
-        )
+    @pytest.mark.parametrize("shift", [0.0, 0.2])
+    def test_bands_of_a_frame_move_with_the_effects(self, shift):
+        frame = pd.DataFrame(
+            {"period": [-1, 0, 1], "effect": [shift, 0.5, 0.6], "se": [np.nan, 0.1, 0.1]}
+        ).assign(cband_lower=[np.nan, -1.0, np.nan], cband_upper=[np.nan, 2.0, np.nan])
+        half = 1.959963984540054 * 0.1
+        pointwise = [(e - shift - half, e - shift + half) for e in (0.5, 0.6)]
+        band = _drawn(frame, reference_period=-1)[1]
+        assert sorted(band) == [1.0, 2.0]
+        assert band[1.0] == pytest.approx((-1.0 - shift, 2.0 - shift))
+        assert band[2.0] == pytest.approx(pointwise[1])
+        no_band = _drawn(frame, reference_period=-1, use_cband=False)[1]
+        assert no_band[1.0] == pytest.approx(pointwise[0])
+
+    def test_missing_standard_error_of_the_reference(self):
+        frame = pd.DataFrame({"period": [-1, 0], "effect": [0.1, 0.5]})
+        frame["se"] = pd.array([pd.NA, 0.1], dtype="Float64")
+        numbers = dict(effects={-1: 0.1, 0: 0.5}, se={-1: None, 0: 0.1})
+        for intervals in (
+            _drawn(frame, reference_period=-1)[1],
+            _drawn(None, reference_period=-1, **numbers)[1],
+        ):
+            assert intervals[1.0] == pytest.approx((0.204, 0.596), abs=1e-4)
+
+    @pytest.mark.parametrize("backend", ["matplotlib", "plotly"])
+    def test_an_estimate_of_zero_is_not_a_reference(self, backend):
+        # Every group changes by the same amount at the switch: effect 0, no standard error.
+        pytest.importorskip(backend)
+        import matplotlib.pyplot as plt
+
+        import diff_diff as dd
+
+        rng = np.random.default_rng(1)
+        rows = []
+        for g in range(24):
+            noise = rng.integers(-16, 17, size=6) / 8  # exact in binary
+            noise[2] = noise[1]
+            for t in range(1, 7):
+                rows.append((g, t, int(g < 12 and t >= 3), t + noise[t - 1]))
+        df = pd.DataFrame(rows, columns=["g", "t", "d", "y"])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            results = dd.ChaisemartinDHaultfoeuille().fit(
+                df, outcome="y", unit="g", time="t", treatment="d", L_max=2
+            )
+        first, second = (results.event_study_effects[h] for h in (1, 2))
+        assert first["effect"] == 0.0 and np.isnan(first["conf_int"][0])
+        assert np.isfinite(second["conf_int"]).all()
+        for source in (results, results.aggregate("event_study")):
+            with pytest.warns(UserWarning, match="itself an estimate"):
+                drawn = plot_event_study(source, reference_period=1, backend=backend, show=False)
+            if backend == "matplotlib":
+                assert _plotted_intervals(drawn) == {}
+                assert _drawn(source, reference_period=0)[1]
+            else:
+                assert not [t for t in drawn.data if getattr(t, "fill", None) == "toself"]
+        plt.close("all")
 
     def test_plotly(self):
         pytest.importorskip("plotly")

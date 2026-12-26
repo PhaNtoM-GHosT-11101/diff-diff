@@ -67,6 +67,20 @@ def _resolve_plot_selectors(
     return (one(reference_period),) + lists
 
 
+def _fitted_references(results: Any) -> Set[Any]:
+    """The periods whose effect is 0 by construction of the fit, not an estimate."""
+    from diff_diff.results_base import EventStudyResults
+
+    if isinstance(results, EventStudyResults):
+        return set(results.event_time[results.is_reference].tolist())
+    if hasattr(results, "placebo_event_study") and hasattr(results, "L_max"):
+        return {0}  # dCDH: the last period before the switch
+    rows = results.event_study_effects.items()
+    marked = {p for p, row in rows if row.get("is_reference", False)}
+    recorded = getattr(results, "reference_period", None)
+    return marked if recorded is None else marked | {recorded}
+
+
 def plot_event_study(
     results: Optional[PlottableResults] = None,
     *,
@@ -343,18 +357,27 @@ def plot_event_study(
     # CallawaySantAnna with base_period="varying"). REGISTRY "Event Study Plotting".
     if reference_period is not None and reference_period in effects and reference_period_explicit:
         ref_effect = effects[reference_period]
-        ref_se = se.get(reference_period, np.nan)
-        # A constraint has no sampling error: no SE, or 0. An estimate of a fit whose SE was
-        # withheld is still an estimate, unless it is exactly 0 like every reference row.
-        constraint = not (np.isfinite(ref_se) and ref_se > 0) and (
-            results is None or isinstance(results, pd.DataFrame) or ref_effect == 0
-        )
+        # A constraint has no sampling error. For a fit its records say which period that is
+        # (an effect of 0 without an SE can still be an estimate); for numbers, a period
+        # without an SE or with 0.
+        if results is None or isinstance(results, pd.DataFrame):
+            ref_se = se.get(reference_period)
+            constraint = ref_se is None or bool(pd.isna(ref_se)) or not ref_se > 0
+        else:
+            constraint = reference_period in _fitted_references(results)
         if np.isfinite(ref_effect):
             effects = {p: e - ref_effect for p, e in effects.items()}
             se = {**se, reference_period: np.nan}
-            if not constraint:
-                # Var(b_p - b_ref) needs their covariance, which no input carries. The SEs of
-                # b_p alone can give intervals that are far too narrow, so none are drawn.
+            if constraint:
+                # Subtracting a constant moves the stored intervals with the effects.
+                if ci_lower_override is not None and ci_upper_override is not None:
+                    ci_lower_override, ci_upper_override = (
+                        {**{p: v - ref_effect for p, v in ends.items()}, reference_period: np.nan}
+                        for ends in (ci_lower_override, ci_upper_override)
+                    )
+            else:
+                # Var(b_p - b_ref) needs their covariance. The SEs of b_p alone can give
+                # intervals that are far too narrow, so none are drawn.
                 se = {p: np.nan for p in se}
                 ci_lower_override = None
                 ci_upper_override = None
@@ -368,13 +391,6 @@ def plot_event_study(
                     UserWarning,
                     stacklevel=2,
                 )
-            elif ref_effect != 0:
-                # Stored bands are centred on the effects before the shift.
-                ci_lower_override = None
-                ci_upper_override = None
-            elif ci_lower_override is not None and ci_upper_override is not None:
-                ci_lower_override = {**ci_lower_override, reference_period: np.nan}
-                ci_upper_override = {**ci_upper_override, reference_period: np.nan}
 
     # Stored intervals are at the FIT's level - bootstrap-percentile /
     # survey-t / Bell-McCaffrey intervals cannot be reconstructed from the SE
