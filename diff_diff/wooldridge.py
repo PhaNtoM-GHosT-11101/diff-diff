@@ -3276,18 +3276,16 @@ class WooldridgeDiD(BaseEstimator):
             conley_unit=_cl_unit,
             conley_lag_cutoff=self.conley_lag_cutoff,
         )
-        ties = None
-        if raw_sizes is not None or self.cohort_trends:
-            ties = _require_cells_not_aliased(
-                gt_keys,
-                coefs,
-                X,
-                coef_offset,
-                raw_sizes if raw_sizes is not None else np.ones(len(gt_keys)),
-                survey_weights,
-                demean_tol=0.0 if use_full_dummy else 1e-12,
-                cohort_trends=self.cohort_trends,
-            )
+        ties = _require_cells_not_aliased(
+            gt_keys,
+            coefs,
+            X,
+            coef_offset,
+            raw_sizes if raw_sizes is not None else np.ones(len(gt_keys)),
+            survey_weights,
+            demean_tol=0.0 if use_full_dummy else 1e-12,
+            cohort_trends=self.cohort_trends,
+        )
 
         # 4.0 (M-080): the unclustered hc1 within-transform lane (cluster=False)
         # carries the absorbed-FE full-K rescale, so its SE equals the explicit

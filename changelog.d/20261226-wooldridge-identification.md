@@ -7,11 +7,11 @@
   When all are identified, it warns and reports the ATTs with standard errors that use only what
   the data determine. The fit also raises if all outcomes with positive weight are 0, or if all are
   1. Other logit fits are unchanged to the last digit (#1090), except those of the next entry.
-- **`WooldridgeDiD(method="logit")` and `method="poisson"` without covariates on an unbalanced panel
-  where no comparison observations connect a cell with its cohort's periods before treatment**: the
+- **`WooldridgeDiD` without covariates (logit, Poisson, and OLS with `vcov_type="classical"`, `"hc2"`
+  or `"hc2_bm"`) on an unbalanced panel where no comparison observations connect a cell with its cohort's periods before treatment**: the
   reported ATT was not identified and depended on which cohort or period effect was dropped as
   collinear, with only a rank warning, or none with `rank_deficient_action="silent"`. `fit()` now
-  raises `ValueError` naming the cells, as OLS fits and fits with covariates already did.
+  raises `ValueError` naming the cells, as other OLS fits and fits with covariates already did.
 - **`WooldridgeDiD(cohort_trends=True)` with a covariate that has a time trend, such as age**:
   `cohort_trend_coefs` reported a slope that the data cannot determine and that changed with the
   covariate's units. It is now NaN, and a warning names the cohort. The ATTs are unchanged (#1071).

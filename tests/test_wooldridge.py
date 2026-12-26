@@ -6273,12 +6273,18 @@ class TestLogitSeparatedOutcomes:
 
     @pytest.mark.parametrize("action", ["warn", "silent"])
     @pytest.mark.parametrize("separated", [True, False])
-    @pytest.mark.parametrize("method", ["logit", "poisson"])
-    def test_cell_without_a_link_to_the_periods_before_treatment(self, method, separated, action):
+    @pytest.mark.parametrize(
+        "method, vcov",
+        [("logit", "hc1"), ("poisson", "hc1")]
+        + [("ols", vcov) for vcov in ("classical", "hc2", "hc2_bm")],
+    )
+    def test_cell_without_a_link_to_the_periods_before_treatment(
+        self, method, vcov, separated, action
+    ):
         # Never-treated units are seen in periods 2 and 3, the cohort in 1 and 3. Rank
         # reduction drops a cohort or period effect and keeps the cell: which one goes
         # decides the ATT, whether or not any outcome is predicted exactly.
-        last = {"logit": (10, 8), "poisson": (0, 5)}[method][0 if separated else 1]
+        last = {"logit": (10, 8), "poisson": (0, 5), "ols": (0, 5)}[method][0 if separated else 1]
         rows = []
         for g, t, mean in ((0, 2, 3), (0, 3, 4), (3, 1, 6), (3, 3, last)):
             for i in range(10):
@@ -6286,15 +6292,19 @@ class TestLogitSeparatedOutcomes:
                 rows.append((100 * g + i, t, g, y if mean else 0.0))
         df = pd.DataFrame(rows, columns=["unit", "period", "g", "y"])
         keys = dict(outcome="y", unit="unit", time="period", first_treat="g")
+        est = WooldridgeDiD(
+            method=method,
+            vcov_type=vcov,
+            cluster=False if vcov in ("classical", "hc2") else None,
+            rank_deficient_action=action,
+        )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             with pytest.raises(ValueError, match=r"not identified: \(3, 3\).*No comparison"):
-                WooldridgeDiD(method=method, rank_deficient_action=action).fit(df, **keys)
+                est.fit(df, **keys)
             # Comparison units seen in period 1 as well identify the cell.
             more = df[(df["g"] == 0) & (df["period"] == 2)].assign(period=1)
-            res = WooldridgeDiD(method=method, rank_deficient_action=action).fit(
-                pd.concat([df, more]), **keys
-            )
+            res = est.fit(pd.concat([df, more]), **keys)
         assert np.isfinite(res.att)
 
     def test_three_periods_can_pull_the_counterfactual_in_opposite_directions(self):
